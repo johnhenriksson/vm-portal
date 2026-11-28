@@ -21,22 +21,29 @@ OUT.mkdir(exist_ok=True)
 VIEW = {"width": 1360, "height": 850}
 
 
-def save_webp(page, png: bytes, name: str, quality: float = 0.9) -> None:
-    url = page.evaluate("""async ([b64, q]) => {
+def save_webp(page, png: bytes, name: str, quality: float = 0.9, widths: tuple[int, ...] = ()) -> None:
+    """Save as name.webp, plus name-<w>.webp scaled down to each of widths (for srcset)."""
+    urls = page.evaluate("""async ([b64, q, widths]) => {
         const img = new Image();
         img.src = "data:image/png;base64," + b64;
         await img.decode();
-        const c = document.createElement("canvas");
-        c.width = img.naturalWidth; c.height = img.naturalHeight;
-        c.getContext("2d").drawImage(img, 0, 0);
-        return c.toDataURL("image/webp", q);
-    }""", [base64.b64encode(png).decode(), quality])
-    data = base64.b64decode(url.split(",", 1)[1])
-    (OUT / f"{name}.webp").write_bytes(data)
-    print(f"{name}.webp  {len(data) // 1024} KB")
+        return [img.naturalWidth, ...widths].map(w => {
+            const c = document.createElement("canvas");
+            c.width = w; c.height = Math.round(img.naturalHeight * w / img.naturalWidth);
+            const ctx = c.getContext("2d");
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            return c.toDataURL("image/webp", q);
+        });
+    }""", [base64.b64encode(png).decode(), quality, list(widths)])
+    for suffix, url in zip(["", *(f"-{w}" for w in widths)], urls):
+        data = base64.b64decode(url.split(",", 1)[1])
+        (OUT / f"{name}{suffix}.webp").write_bytes(data)
+        print(f"{name}{suffix}.webp  {len(data) // 1024} KB")
 
 
-def shot(page, path: str, name: str, *, wait: str | None = None, prepare=None, full: bool = False) -> None:
+def shot(page, path: str, name: str, *, wait: str | None = None, prepare=None, full: bool = False,
+         widths: tuple[int, ...] = ()) -> None:
     page.goto(BASE + path)
     page.wait_for_load_state("networkidle")
     if wait:
@@ -44,7 +51,7 @@ def shot(page, path: str, name: str, *, wait: str | None = None, prepare=None, f
     if prepare:
         prepare(page)
     page.wait_for_timeout(300)
-    save_webp(page, page.screenshot(full_page=full, animations="disabled"), name)
+    save_webp(page, page.screenshot(full_page=full, animations="disabled"), name, widths=widths)
 
 
 def main() -> None:
@@ -57,7 +64,7 @@ def main() -> None:
         page.click("button[type=submit], form button")
         page.wait_for_url(BASE + "/")
 
-        shot(page, "/", "dashboard")
+        shot(page, "/", "dashboard", widths=(800, 1360))   # the hero: smaller copies for phones
         shot(page, "/vms/new?backend=2", "create-vm")      # the Proxmox cluster: with a node to pick
         shot(page, "/settings/backends", "backends")
         shot(page, "/settings/backends/2", "backend-proxmox", wait="#placement select",

@@ -36,7 +36,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install -q -r requirements.txt
           site/screenshots/run.sh
-          for f in dashboard create-vm vm-detail images build-log editor; do test -s "site/img/$f.webp"; done
+          for f in dashboard dashboard-800 dashboard-1360 create-vm vm-detail images build-log editor; do test -s "site/img/$f.webp"; done
           test -s site/img/og.png
       - name: Record the demo video
         # The same demo portal, clicked through by headless Chromium (site/video/record.py);
@@ -45,20 +45,33 @@ jobs:
           site/video/run.sh site/img wide
           test -s site/img/vm-portal-wide.mp4
           test -s site/img/vm-portal-wide.jpg
-      - name: Fill in the repository's links
-        # The page links to github.com/OWNER/vm-portal and OWNER.github.io/vm-portal;
-        # point them at wherever this repository actually is.
+      - name: Fill in the site's address and the repository's links
+        # The pages link to github.com/OWNER/vm-portal and https://OWNER.github.io/vm-portal/;
+        # point them at wherever this repository actually is. The site's own address (canonical,
+        # og:url, sitemap) is the repository variable SITE_URL when set, e.g. https://example.com/
+        # for a custom domain; otherwise the repository's github.io address, so forks need nothing.
         env:
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
           NAME: ${{ github.event.repository.name }}
+          SITE_URL: ${{ vars.SITE_URL }}
         run: |
           mkdir -p _site
-          cp -r site/index.html site/site.css site/favicon.svg site/img _site/
+          cp -r site/index.html site/404.html site/robots.txt site/sitemap.xml \
+                site/site.css site/favicon.svg site/img _site/
           owner_lc=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
-          sed -i -e "s#github.com/OWNER/vm-portal#github.com/${REPO}#g" \
-                 -e "s#OWNER.github.io/vm-portal/#${owner_lc}.github.io/${NAME}/#g" _site/index.html
-          ! grep -n "OWNER" _site/index.html
+          url=${SITE_URL:-https://${owner_lc}.github.io/${NAME}/}
+          case "$url" in */) ;; *) url="$url/" ;; esac
+          # Goes into sed and the pages: only a plain https address is accepted.
+          printf '%s' "$url" | grep -Eqx 'https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*/' \
+            || { echo "SITE_URL must look like https://example.com/ (got: $url)"; exit 1; }
+          lastmod=$(git log -1 --format=%cs)
+          for f in index.html 404.html robots.txt sitemap.xml; do
+            sed -i -e "s#https://OWNER.github.io/vm-portal/#${url}#g" \
+                   -e "s#github.com/OWNER/vm-portal#github.com/${REPO}#g" \
+                   -e "s#LASTMOD#${lastmod}#g" "_site/$f"
+          done
+          ! grep -n "OWNER\|LASTMOD" _site/*.html _site/robots.txt _site/sitemap.xml
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site

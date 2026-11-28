@@ -5,7 +5,11 @@ The project's one-page website, published to GitHub Pages by
 CSS: no build step, no scripts, nothing loaded from other sites.
 
 - `index.html`, `site.css`, `favicon.svg`: the page.
+- `404.html`: shown for any missing address; its links are absolute for that reason.
+- `robots.txt`, `sitemap.xml`: for search engines. The sitemap's date is the deployed commit's.
 - `img/`: screenshots and `og.png` (the 1200×630 preview shown when the link is shared).
+  The hero screenshot also comes as `dashboard-800.webp` and `dashboard-1360.webp`, so
+  phones don't download the full 2720-pixel image.
   Not in git: the Pages workflow takes them fresh from each pushed commit.
 - `screenshots/`: the tools that make `img/`. They're not published.
 
@@ -15,8 +19,20 @@ CSS: no build step, no scripts, nothing loaded from other sites.
 python3 -m http.server 8098 --directory site
 ```
 
-Repository links point at `github.com/OWNER/vm-portal`; the Pages workflow fills
-in the real owner and name when it deploys.
+Repository links point at `github.com/OWNER/vm-portal` and the site's own address
+(canonical link, `og:url`, sitemap, structured data) at `https://OWNER.github.io/vm-portal/`;
+the Pages workflow fills in the real ones when it deploys.
+
+## Custom domain
+
+By default the site's address is the repository's github.io one. For your own domain:
+
+1. Point its DNS at GitHub Pages and verify it (GitHub's "Managing a custom domain" docs).
+2. Repository Settings → Pages → Custom domain, then **Enforce HTTPS**.
+3. Settings → Secrets and variables → Actions → **Variables**: add `SITE_URL`, e.g.
+   `https://example.com/`, and run the Pages workflow again.
+
+Step 3 is what makes search engines treat the domain as the page's real address.
 
 ## Screenshots
 

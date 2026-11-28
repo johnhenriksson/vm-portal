@@ -2,6 +2,7 @@
 :root {
   --blue: #0069ff;
   --blue-dark: #0053cc;
+  --link: #005ee6;   /* --blue is a little too light for text on --bg-alt (4.5:1 needed) */
   --blue-tint: #f0f6ff;
   --navy: #031b4e;
   --text: #24314f;
@@ -20,6 +21,7 @@
   :root {
     --blue: #4d94ff;
     --blue-dark: #7aafff;
+    --link: #4d94ff;
     --blue-tint: #10213f;
     --navy: #e8eefb;
     --text: #c9d3e6;
@@ -37,7 +39,9 @@ html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body { margin: 0; font: 16px/1.6 var(--font); color: var(--text); background: var(--bg); }
 img { max-width: 100%; height: auto; display: block; }
-a { color: var(--blue); text-decoration: none; }
+a { color: var(--link); text-decoration: none; }
+/* Links inside running text are underlined, so colour isn't the only cue. */
+p a:not(.btn), li a { text-decoration: underline; text-underline-offset: .15em; }
 a:hover { text-decoration: underline; }
 a:focus-visible, .btn:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 h1, h2, h3 { color: var(--navy); line-height: 1.2; margin: 0 0 .75rem; }

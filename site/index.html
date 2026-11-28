@@ -23,6 +23,23 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="site.css">
+  <!-- Structured data for search engines: JSON, never run as a script, so the CSP still blocks all scripts. -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "vm-portal",
+    "url": "https://OWNER.github.io/vm-portal/",
+    "description": "An open-source, self-hosted portal for VMware vSphere and Proxmox VE: users create VMs in a few clicks, admins build the templates with Packer from the same web interface.",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux (Docker)",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "screenshot": "https://OWNER.github.io/vm-portal/img/og.png",
+    "sameAs": "https://github.com/OWNER/vm-portal"
+  }
+  </script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -57,7 +74,9 @@
         <p class="fine">Apache-2.0 · Ubuntu 26.04, Debian 13 and Rocky Linux 10 templates built in</p>
       </div>
       <a class="hero-shot" href="img/dashboard.webp">
-        <img src="img/dashboard.webp" width="1360" height="850"
+        <img src="img/dashboard.webp" width="1360" height="850" fetchpriority="high"
+             srcset="img/dashboard-800.webp 800w, img/dashboard-1360.webp 1360w, img/dashboard.webp 2720w"
+             sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
              alt="The portal's list of virtual machines: names, status, power, IP addresses and sizes, with the available images below">
       </a>
     </div>
