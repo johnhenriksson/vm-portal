@@ -5,6 +5,8 @@ templates in a few clicks; admins build and maintain those templates with Packer
 from the same web interface. One portal manages any number of *backends*
 (vCenters and Proxmox VE clusters, side by side). Runs as a single container.
 
+**Website: [vm-portal.com](https://vm-portal.com/)**, with screenshots and a one-minute demo.
+
 - **Create VMs**: pick an image and version, size with sliders, DHCP or a static
   IP from a pool (with a free-IP finder), SSH keys, an optional console password
   and an optional `compose.yaml` that starts on first boot
