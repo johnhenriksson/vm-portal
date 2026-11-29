@@ -65,12 +65,12 @@ def main() -> None:
         page.wait_for_url(BASE + "/")
 
         shot(page, "/", "dashboard", widths=(800, 1360))   # the hero: smaller copies for phones
-        shot(page, "/vms/new?backend=2", "create-vm")      # the Proxmox cluster: with a node to pick
+        shot(page, "/vms/new?backend=2", "create-vm", widths=(800, 1360))      # the Proxmox cluster: with a node to pick
         shot(page, "/settings/backends", "backends")
         shot(page, "/settings/backends/2", "backend-proxmox", wait="#placement select",
              prepare=lambda pg: pg.evaluate("document.querySelector('#placement').scrollIntoView({block: 'start'});"
                                             " window.scrollBy(0, -90)"))
-        shot(page, "/vms/web-01", "vm-detail")
+        shot(page, "/vms/web-01", "vm-detail", widths=(800, 1360))
         shot(page, "/images?tab=definitions", "images",
              prepare=lambda pg: pg.evaluate("document.querySelector('details.new-def').open = false"))
         shot(page, "/jobs/8", "build-log", wait="#log:not(:empty)",

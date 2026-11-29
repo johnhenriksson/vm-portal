@@ -1,27 +1,43 @@
-# Landing page
+# Website
 
-The project's one-page website, published to GitHub Pages by
-`.github/workflows/pages.yml` on every push to `main`. Plain HTML and
-CSS: no build step, no scripts, nothing loaded from other sites.
+The project's website, published to GitHub Pages by `.github/workflows/pages.yml` on every
+push to `main`. Plain HTML and CSS: no scripts, nothing loaded from other sites.
 
-- `index.html`, `site.css`, `favicon.svg`: the page.
+- `index.html`, `site.css`, `favicon.svg`: the home page.
+- `pages/`: the other pages (`proxmox.html` → `/proxmox/`, `vsphere.html` → `/vsphere/`),
+  only their `<main>`; `build.py` adds the shared head, header and footer. Write `{BASE}` for
+  the site's address and `{REPO}` for the repository. New pages go in `PAGES` in `build.py`.
+- Documentation (`/docs/`, `/docs/backup/`, `/docs/security/`) is made by `build.py` from the
+  repository's `README.md`, `docs/backup.md` and `SECURITY.md`, so it never drifts from
+  them. Links between those files become links between the pages; links to other files go
+  to GitHub. Edit the Markdown, not the generated HTML.
 - `404.html`: shown for any missing address; its links are absolute for that reason.
-- `robots.txt`, `sitemap.xml`: for search engines. The sitemap's date is the deployed commit's.
+- `robots.txt`; `sitemap.xml` is written by `build.py`, each page dated by the last commit
+  that changed its source.
 - `img/`: screenshots and `og.png` (the 1200×630 preview shown when the link is shared).
-  The hero screenshot also comes as `dashboard-800.webp` and `dashboard-1360.webp`, so
-  phones don't download the full 2720-pixel image.
+  The hero screenshots (`dashboard`, `create-vm`, `vm-detail`) also come in 800 and 1360
+  pixel versions, so phones don't download the full 2720-pixel image.
   Not in git: the Pages workflow takes them fresh from each pushed commit.
-- `screenshots/`: the tools that make `img/`. They're not published.
+- `screenshots/`, `video/`: the tools that make `img/`. They're not published.
+- `requirements.txt`: Python-Markdown for `build.py`, pinned by hash.
+
+Each page has its own title and description (what search results show), a canonical
+address, and structured data (JSON-LD, never run as a script). Keep the claims on the pages
+to what the README says the portal does, and what's tested to what has been tested.
 
 ## Preview
 
 ```sh
-python3 -m http.server 8098 --directory site
+pip install --require-hashes -r site/requirements.txt    # once
+python3 site/build.py /tmp/site
+sed -i 's#https://OWNER.github.io/vm-portal/#http://127.0.0.1:8098/#g' $(grep -rl OWNER /tmp/site)
+python3 -m http.server 8098 --bind 127.0.0.1 --directory /tmp/site
 ```
 
 Repository links point at `github.com/OWNER/vm-portal` and the site's own address
 (canonical link, `og:url`, sitemap, structured data) at `https://OWNER.github.io/vm-portal/`;
-the Pages workflow fills in the real ones when it deploys.
+the Pages workflow fills in the real ones when it deploys (the `sed` above does the same for
+a local preview).
 
 ## Custom domain
 

@@ -13,8 +13,8 @@ from the same web interface. One portal manages any number of *backends*
 - **Manage VMs**: power on/off/reboot, **resize** (vCPUs, memory, grow the
   disk), **autostart** with the host, notes, change owner, destroy, SSH command,
   and a **browser console** (noVNC) that works without access to the hosts
-- **Images**: a catalog of image definitions (Packer templates): Ubuntu 26.04
-  + Docker, Debian 13 + Docker and Rocky Linux 10 are built in. Configure each
+- **Images**: a catalog of image definitions (Packer templates): Ubuntu
+  26.04 + Docker, Debian 13 + Docker and Rocky Linux 10 are built in. Configure each
   one's installer ISO, sizes and parameters; build with a live log (and cancel a
   build that hangs); old templates are pruned automatically. With editing turned
   on, admins create new
@@ -352,7 +352,8 @@ tests/          pytest suite
 
 ## Website
 
-The landing page lives in `site/` and is published to GitHub Pages; see
+The website lives in `site/` and is published to GitHub Pages. Its documentation
+pages are made from this README, `docs/backup.md` and `SECURITY.md`; see
 `site/README.md` for previewing it and regenerating the screenshots.
 
 ## License

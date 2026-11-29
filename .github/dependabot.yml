@@ -17,3 +17,6 @@ updates:
   - package-ecosystem: terraform
     directory: /terraform/proxmox
     schedule: {interval: monthly}
+  - package-ecosystem: pip
+    directory: /site
+    schedule: {interval: monthly}

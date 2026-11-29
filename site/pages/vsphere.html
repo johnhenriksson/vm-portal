@@ -1,0 +1,180 @@
+<main id="main">
+  <section class="hero page-hero">
+    <div class="wrap hero-grid">
+      <div class="hero-text">
+        <p class="eyebrow">Open source · Self-hosted · vCenter 7 and 8</p>
+        <h1>Self-service VMs for VMware vSphere</h1>
+        <p class="lead">Let your team create and manage their own virtual machines without access to
+          vCenter. They get a simple web form; you keep the service account, the placement rules and the
+          templates.</p>
+        <div class="cta">
+          <a class="btn" href="{BASE}#quick-start">Quick start</a>
+          <a class="btn btn-outline" href="{BASE}docs/#vcenter-service-account">vCenter setup</a>
+        </div>
+        <p class="fine">Apache-2.0 · one container · works with Proxmox VE too</p>
+      </div>
+      <a class="hero-shot" href="{BASE}img/vm-detail.webp">
+        <img src="{BASE}img/vm-detail.webp" width="1360" height="850" fetchpriority="high"
+             srcset="{BASE}img/vm-detail-800.webp 800w, {BASE}img/vm-detail-1360.webp 1360w, {BASE}img/vm-detail.webp 2720w"
+             sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
+             alt="A VM's page in vm-portal: power, console, resize, autostart and the first-boot result"></a>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="fit">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="fit">Made for small teams</h2>
+        <p>Developers, testers and lab users often need a VM for a day or a month. Handing out vCenter
+          permissions for that is risky, and a full cloud management platform such as VMware Aria
+          Automation can be more than a small team needs or wants to run.</p>
+        <p>vm-portal does one thing: Linux VMs from your templates, on your vCenters, in a few clicks.</p>
+      </div>
+      <ul class="plain-list">
+        <li><strong>A good fit</strong> for labs, homelabs, development and test environments, and
+          small IT teams with one or more vCenters.</li>
+        <li><strong>Not built for</strong> approval workflows or quotas: anyone with an account can
+          create VMs. Login is with local accounts for now (OIDC is on the roadmap).</li>
+        <li><strong>Linux only, for now</strong>: Ubuntu, Debian and Rocky Linux images are built in;
+          Windows needs a guest driver that's on the roadmap.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section alt" aria-labelledby="users">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="users">What your users get</h2>
+        <p>Users have their own accounts in the portal, not in vCenter, and see only their own VMs.</p>
+      </div>
+      <ul class="checks">
+        <li>A VM in a few clicks: image and version, vCPUs, memory and disk.</li>
+        <li>DHCP, or a static address from the backend's IP pool, with a finder that skips addresses in
+          use.</li>
+        <li>Their SSH keys, an optional console password and an optional <code>compose.yaml</code> that
+          starts on first boot.</li>
+        <li>Power, reboot, resize (vCPUs, memory, a bigger disk), autostart with the ESXi host and
+          destroy.</li>
+        <li>A browser console (noVNC) relayed by the portal, so users never need a route to the ESXi
+          hosts.</li>
+        <li>Whether the first-boot setup worked: the VM reports cloud-init's result through VMware
+          Tools, without a login to the guest.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="admins">
+    <div class="wrap">
+      <h2 id="admins">What you get as the vSphere admin</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>A least-privilege service account</h3>
+          <p>The portal works through one vCenter account with a role you create; the documentation
+            lists every privilege it needs. Its password is encrypted at rest and never sent back to the
+            browser.</p>
+        </article>
+        <article class="card">
+          <h3>Your placement rules</h3>
+          <p>Per backend: datacenter, cluster, datastore, network and folder, picked from dropdowns, and
+            an IP pool. Add as many vCenters as you have.</p>
+        </article>
+        <article class="card">
+          <h3>Templates built with Packer</h3>
+          <p>Ubuntu 26.04 and Debian 13 with Docker, and Rocky Linux 10, built with Packer's
+            <code>vsphere-iso</code> builder from the ISO on your datastore, with open-vm-tools and
+            cloud-init. Build from the browser with a live log; old templates are pruned.</p>
+        </article>
+        <article class="card">
+          <h3>Safe changes</h3>
+          <p>Every VM has its own OpenTofu state. A resize only goes ahead if the plan changes nothing
+            but CPUs, memory and disk, so a change made by hand in vCenter stops the job instead of being
+            undone.</p>
+        </article>
+        <article class="card">
+          <h3>Secrets out of vCenter</h3>
+          <p>cloud-init data arrives as VMware guestinfo and is redacted from the VM's settings after
+            the first boot. Console connections pin the ESXi host's certificate to the thumbprint vCenter
+            reports.</p>
+        </article>
+        <article class="card">
+          <h3>Backups and an audit log</h3>
+          <p>Encrypted backups of the whole portal, on demand or scheduled to age public keys: restore
+            it on a new host or bring back single VMs. An audit log, and every OpenTofu and Packer run
+            kept with its full log.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt" aria-labelledby="how">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="how">How it works on vSphere</h2>
+        <p>The portal runs as one container on a Linux Docker host that can reach vCenter, and talks to
+          it through the vSphere API.</p>
+        <p><a href="{BASE}docs/#vcenter-service-account">The vCenter service account →</a></p>
+      </div>
+      <ol class="plain-list numbered">
+        <li><strong>Packer builds a template</strong> from the installer ISO on your datastore. The same
+          image definitions build templates for Proxmox VE.</li>
+        <li><strong>OpenTofu clones it</strong> with the size the user picked, into the cluster,
+          datastore, network and folder in the backend's settings.</li>
+        <li><strong>cloud-init sets it up</strong> on first boot from VMware guestinfo: hostname,
+          network, SSH keys and the compose app. The VM then reports the result back through VMware
+          Tools.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="faq">
+    <div class="wrap narrow">
+      <h2 id="faq">Questions</h2>
+      <details class="faq">
+        <summary>Does it work with ESXi without vCenter?</summary>
+        <p>No. vm-portal needs vCenter 7 or 8.</p>
+      </details>
+      <details class="faq">
+        <summary>Do users need vCenter accounts?</summary>
+        <p>No. vm-portal has its own users: admins, and users who see and manage only their own VMs.
+          Only the portal's service account logs in to vCenter.</p>
+      </details>
+      <details class="faq">
+        <summary>Does autostart work on an HA cluster?</summary>
+        <p>vSphere HA turns host autostart off and restarts VMs itself, so there the setting does
+          nothing. Without HA, the portal manages each VM's entry in the host's startup list.</p>
+      </details>
+      <details class="faq">
+        <summary>We're looking at Proxmox VE. Can it help?</summary>
+        <p>One portal manages vCenters and Proxmox VE clusters side by side, and the same image
+          definitions build templates for both, so users can start creating VMs on Proxmox VE with the
+          same form. vm-portal doesn't move existing VMs between them. See
+          <a href="{BASE}proxmox/">vm-portal for Proxmox VE</a>.</p>
+      </details>
+      <details class="faq">
+        <summary>Can I use my own images?</summary>
+        <p>Yes. Images are Packer definitions. Admins can copy a built-in one and edit it in the
+          browser, with <code>packer validate</code> on every save. Editing is off by default, because
+          a Packer definition can run commands in the portal's container.</p>
+      </details>
+      <details class="faq">
+        <summary>What does it cost?</summary>
+        <p>Nothing: vm-portal is open source under the Apache License 2.0. The container includes
+          Packer, which is under HashiCorp's Business Source License; read the license notes before
+          offering vm-portal to others as a service.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section alt cta-band">
+    <div class="wrap">
+      <h2>Try it on your vCenter</h2>
+      <p class="section-lead">One <code>docker compose up</code>, then a setup wizard connects your
+        vCenter with dropdowns for datacenter, cluster, datastore, network and folder.</p>
+      <div class="cta">
+        <a class="btn" href="{BASE}#quick-start">Quick start</a>
+        <a class="btn btn-outline" href="{BASE}docs/">Read the docs</a>
+        <a class="btn btn-outline" href="{REPO}">View on GitHub</a>
+      </div>
+    </div>
+  </section>
+</main>

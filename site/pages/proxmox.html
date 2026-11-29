@@ -1,0 +1,181 @@
+<main id="main">
+  <section class="hero page-hero">
+    <div class="wrap hero-grid">
+      <div class="hero-text">
+        <p class="eyebrow">Open source · Self-hosted · Proxmox VE 8 and 9</p>
+        <h1>A self-service VM portal for Proxmox VE</h1>
+        <p class="lead">Give your team a simple web form for virtual machines on Proxmox VE. They pick an
+          image and a size and get a running VM with their SSH keys, while the API token, the nodes and
+          the templates stay with you.</p>
+        <div class="cta">
+          <a class="btn" href="{BASE}#quick-start">Quick start</a>
+          <a class="btn btn-outline" href="{BASE}docs/#proxmox-ve">Proxmox VE setup</a>
+        </div>
+        <p class="fine">Apache-2.0 · one container · works with vSphere too</p>
+      </div>
+      <a class="hero-shot" href="{BASE}img/create-vm.webp">
+        <img src="{BASE}img/create-vm.webp" width="1360" height="850" fetchpriority="high"
+             srcset="{BASE}img/create-vm-800.webp 800w, {BASE}img/create-vm-1360.webp 1360w, {BASE}img/create-vm.webp 2720w"
+             sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
+             alt="The create form for a Proxmox VE backend: image, node, size, network and SSH keys"></a>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="users">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="users">What your users get</h2>
+        <p>Proxmox VE's own web interface is made for administrators. Users who only need a VM would
+          need accounts, permissions on the right pools and storages, and an idea of how to set up
+          cloud-init. vm-portal gives them one form instead, and each user sees only their own VMs.</p>
+      </div>
+      <ul class="checks">
+        <li>A VM in a few clicks: image and version, vCPUs, memory and disk, and the node when the
+          cluster has more than one.</li>
+        <li>DHCP, or a static address from the backend's IP pool, with a finder that skips addresses
+          already in use.</li>
+        <li>Their SSH keys, an optional console password and an optional <code>compose.yaml</code> that
+          starts on first boot.</li>
+        <li>Power, reboot, resize (vCPUs, memory, a bigger disk), "Start at boot" and destroy, from the
+          VM's page.</li>
+        <li>A console in the browser (noVNC). The portal relays it, so users never need a route to the
+          Proxmox nodes.</li>
+        <li>Whether the first-boot setup worked, read from cloud-init through the QEMU guest agent.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section alt" aria-labelledby="admins">
+    <div class="wrap">
+      <h2 id="admins">What you get as the admin</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Templates built with Packer</h3>
+          <p>Ubuntu 26.04 and Debian 13 with Docker, and Rocky Linux 10, built with Packer's
+            <code>proxmox-iso</code> builder from the installer ISO on your ISO storage. Start a build
+            from the browser and watch the log; every build makes a new template and old ones are
+            pruned.</p>
+        </article>
+        <article class="card">
+          <h3>An API token, nothing more</h3>
+          <p>No root password and no SSH to the nodes: the portal works through a privilege-separated
+            API token with a role that has only what it needs. The documentation has the
+            <code>pveum</code> commands.</p>
+        </article>
+        <article class="card">
+          <h3>Pinned certificates</h3>
+          <p>Proxmox's certificate is signed by the cluster's own CA. Instead of turning verification
+            off, paste its SHA-256 fingerprint and the portal, OpenTofu and Packer accept exactly that
+            certificate.</p>
+        </article>
+        <article class="card">
+          <h3>Your placement rules</h3>
+          <p>Per backend: the node, the storage for disks, the ISO storage, the bridge, an optional pool
+            and VLAN tag, and an IP pool. Add the same cluster twice to offer two VLANs.</p>
+        </article>
+        <article class="card">
+          <h3>Safe changes</h3>
+          <p>Every VM has its own OpenTofu state. A resize only goes ahead if the plan changes nothing
+            but CPUs, memory and disk, so a change someone made by hand stops the job instead of being
+            undone.</p>
+        </article>
+        <article class="card">
+          <h3>Backups and an audit log</h3>
+          <p>Encrypted backups of the whole portal, on demand or scheduled to age public keys: restore
+            it on a new host or bring back single VMs. An audit log, and every OpenTofu and Packer run
+            kept with its full log.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="how">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="how">How it works on Proxmox VE</h2>
+        <p>The portal runs as one container on a Linux Docker host next to your cluster, and talks to
+          Proxmox VE only through its HTTP API.</p>
+        <p><a href="{BASE}docs/#proxmox-ve">The full Proxmox VE setup →</a></p>
+      </div>
+      <ol class="plain-list numbered">
+        <li><strong>Packer builds a template</strong> from the installer ISO, with the QEMU guest agent
+          and cloud-init (NoCloud). The same image definitions build templates for vSphere.</li>
+        <li><strong>OpenTofu clones it</strong> with the size the user picked, to the node, storage and
+          bridge in the backend's settings, and passes the host CPU through.</li>
+        <li><strong>cloud-init sets it up</strong> from a small seed ISO (label CIDATA) that the portal
+          uploads to the ISO storage, so no snippets and no SSH to the nodes are needed. Once the guest
+          agent answers, the seed is replaced by one without keys, password hash or compose file.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section alt" aria-labelledby="status">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="status">What's tested</h2>
+        <p>Proxmox VE support is new, so here is exactly what has run on real hardware.</p>
+      </div>
+      <ul class="plain-list">
+        <li><strong>Tested</strong> on a single node with Proxmox VE 9.2: template builds of all three
+          images, VMs with DHCP and static addresses, the console, power, resize, autostart, destroy and
+          backups.</li>
+        <li><strong>Built in, not yet tried on real hardware:</strong> clusters with several nodes
+          (picking the node, following migrated VMs) and VLAN tags. They pass against a simulated API.</li>
+        <li><strong>Proxmox VE 8</strong> is supported, with one difference in the role
+          (<code>VM.Monitor</code> instead of the guest agent privileges); the tests so far ran on 9.2.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="faq">
+    <div class="wrap narrow">
+      <h2 id="faq">Questions</h2>
+      <details class="faq">
+        <summary>Do users need Proxmox VE accounts?</summary>
+        <p>No. vm-portal has its own users: admins, and users who see and manage only their own VMs.
+          Only the portal holds the API token.</p>
+      </details>
+      <details class="faq">
+        <summary>Does it need root or SSH access to the nodes?</summary>
+        <p>No. It uses an API token with a role you create, and delivers cloud-init on an ISO instead of
+          Proxmox "snippets", which would need SSH to every node.</p>
+      </details>
+      <details class="faq">
+        <summary>Can I use my own images?</summary>
+        <p>Yes. Images are Packer definitions. Admins can copy a built-in one and edit it in the
+          browser, with <code>packer validate</code> on every save. Editing is off by default, because
+          a Packer definition can run commands in the portal's container.</p>
+      </details>
+      <details class="faq">
+        <summary>Can I run vSphere and Proxmox VE side by side?</summary>
+        <p>Yes. One portal manages any number of vCenters and Proxmox VE clusters, and users pick one
+          on the create form. That helps while moving from one to the other, though vm-portal doesn't
+          move VMs between them. See <a href="{BASE}vsphere/">vm-portal for vSphere</a>.</p>
+      </details>
+      <details class="faq">
+        <summary>Does it support Windows VMs?</summary>
+        <p>Not yet. The built-in images are Linux with cloud-init; a Windows guest driver is on the
+          roadmap.</p>
+      </details>
+      <details class="faq">
+        <summary>What does it cost?</summary>
+        <p>Nothing: vm-portal is open source under the Apache License 2.0. The container includes
+          Packer, which is under HashiCorp's Business Source License; read the license notes before
+          offering vm-portal to others as a service.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section alt cta-band">
+    <div class="wrap">
+      <h2>Try it on your cluster</h2>
+      <p class="section-lead">One <code>docker compose up</code>, then a setup wizard connects your
+        Proxmox VE node with dropdowns for storage, bridge and pool.</p>
+      <div class="cta">
+        <a class="btn" href="{BASE}#quick-start">Quick start</a>
+        <a class="btn btn-outline" href="{BASE}docs/">Read the docs</a>
+        <a class="btn btn-outline" href="{REPO}">View on GitHub</a>
+      </div>
+    </div>
+  </section>
+</main>

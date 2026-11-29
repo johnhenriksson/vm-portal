@@ -48,11 +48,12 @@
   <div class="wrap top-row">
     <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"> vm-portal</a>
     <nav aria-label="Sections">
+      <a href="proxmox/">Proxmox VE</a>
+      <a href="vsphere/">vSphere</a>
       <a href="#features">Features</a>
       <a href="#demo">Demo</a>
-      <a href="#screenshots">Screenshots</a>
-      <a href="#security">Security</a>
       <a href="#quick-start">Quick start</a>
+      <a href="docs/">Docs</a>
       <a class="btn btn-sm" href="https://github.com/OWNER/vm-portal">GitHub</a>
     </nav>
   </div>
@@ -116,7 +117,8 @@
           <h3>vSphere and Proxmox VE in one place</h3>
           <p>Add any number of vCenters and Proxmox VE clusters as backends, each with its own
             connection, placement and IP pool. Users pick one on the create form; the same image
-            definitions build templates on both.</p>
+            definitions build templates on both. More on <a href="proxmox/">Proxmox VE</a> and
+            <a href="vsphere/">vSphere</a>.</p>
         </article>
         <article class="card">
           <h3>Console without host access</h3>
@@ -208,7 +210,7 @@
       <div>
         <h2>Security</h2>
         <p class="section-lead">The portal holds the keys to your hypervisors, so it's built like it.</p>
-        <a href="https://github.com/OWNER/vm-portal/blob/main/SECURITY.md">Read the security notes →</a>
+        <a href="docs/security/">Read the security notes →</a>
       </div>
       <ul class="checks">
         <li>vCenter passwords, Proxmox API tokens and other secrets encrypted at rest, never sent back to the
@@ -240,12 +242,13 @@ docker compose logs portal | grep "setup token"</code></pre>
         <p>Open <code>http://&lt;docker-host&gt;:8080</code> and enter the setup token. A wizard connects
           your first backend, a vCenter or a Proxmox VE cluster (with dropdowns for where VMs go), the IP
           pool and your SSH keys. Then pick an installer ISO for an image and build your first template.</p>
+        <p><a href="docs/">Read the documentation →</a></p>
       </div>
       <div>
         <h3>You need</h3>
         <ul class="plain-list">
-          <li>vCenter 7 or 8 with a service account, or Proxmox VE 8 or 9 with an API token; the README
-            lists the permissions for both.</li>
+          <li>vCenter 7 or 8 with a <a href="docs/#vcenter-service-account">service account</a>, or
+            Proxmox VE 8 or 9 with an <a href="docs/#proxmox-ve">API token</a>.</li>
           <li>Installer ISOs on a datastore or an ISO storage.</li>
           <li>A Linux Docker host on the same network as the VMs.</li>
           <li>A reverse proxy with HTTPS for anything beyond a lab.</li>
@@ -268,6 +271,7 @@ docker compose logs portal | grep "setup token"</code></pre>
 
 <footer class="foot">
   <div class="wrap foot-row">
+    <nav class="foot-nav" aria-label="Footer"><a href="./">Home</a> · <a href="proxmox/">Proxmox VE</a> · <a href="vsphere/">vSphere</a> · <a href="docs/">Docs</a> · <a href="docs/backup/">Backup</a> · <a href="docs/security/">Security</a> · <a href="https://github.com/OWNER/vm-portal">GitHub</a></nav>
     <p>vm-portal is open source under the <a href="https://github.com/OWNER/vm-portal/blob/main/LICENSE">Apache
       License 2.0</a>. <a href="https://github.com/OWNER/vm-portal">Source on GitHub</a>.</p>
     <p class="fine">Not affiliated with or endorsed by VMware, Broadcom or Proxmox Server Solutions. VMware, vSphere

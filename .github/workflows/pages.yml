@@ -23,11 +23,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the sitemap dates each page by the last commit that changed it
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
           cache: pip
-          cache-dependency-path: requirements.txt
+          cache-dependency-path: |
+            requirements.txt
+            site/requirements.txt
       - name: Take the screenshots
         # The real portal with invented data and a fake vCenter (site/screenshots/demo_server.py);
         # headless Chromium from the pinned Playwright image. A failure stops the deploy rather
@@ -36,7 +40,8 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install -q -r requirements.txt
           site/screenshots/run.sh
-          for f in dashboard dashboard-800 dashboard-1360 create-vm vm-detail images build-log editor; do test -s "site/img/$f.webp"; done
+          for f in dashboard dashboard-800 dashboard-1360 create-vm create-vm-800 create-vm-1360 \
+                   vm-detail vm-detail-800 vm-detail-1360 images build-log editor; do test -s "site/img/$f.webp"; done
           test -s site/img/og.png
       - name: Record the demo video
         # The same demo portal, clicked through by headless Chromium (site/video/record.py);
@@ -45,6 +50,12 @@ jobs:
           site/video/run.sh site/img wide
           test -s site/img/vm-portal-wide.mp4
           test -s site/img/vm-portal-wide.jpg
+      - name: Build the site
+        # Home page and assets, the content pages in site/pages/, the docs from the repository's
+        # Markdown, and the sitemap (site/build.py). Python-Markdown is pinned by hash.
+        run: |
+          .venv/bin/pip install -q --require-hashes -r site/requirements.txt
+          .venv/bin/python site/build.py _site
       - name: Fill in the site's address and the repository's links
         # The pages link to github.com/OWNER/vm-portal and https://OWNER.github.io/vm-portal/;
         # point them at wherever this repository actually is. The site's own address (canonical,
@@ -56,22 +67,16 @@ jobs:
           NAME: ${{ github.event.repository.name }}
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
-          mkdir -p _site
-          cp -r site/index.html site/404.html site/robots.txt site/sitemap.xml \
-                site/site.css site/favicon.svg site/img _site/
           owner_lc=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
           url=${SITE_URL:-https://${owner_lc}.github.io/${NAME}/}
           case "$url" in */) ;; *) url="$url/" ;; esac
           # Goes into sed and the pages: only a plain https address is accepted.
           printf '%s' "$url" | grep -Eqx 'https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*/' \
             || { echo "SITE_URL must look like https://example.com/ (got: $url)"; exit 1; }
-          lastmod=$(git log -1 --format=%cs)
-          for f in index.html 404.html robots.txt sitemap.xml; do
-            sed -i -e "s#https://OWNER.github.io/vm-portal/#${url}#g" \
-                   -e "s#github.com/OWNER/vm-portal#github.com/${REPO}#g" \
-                   -e "s#LASTMOD#${lastmod}#g" "_site/$f"
-          done
-          ! grep -n "OWNER\|LASTMOD" _site/*.html _site/robots.txt _site/sitemap.xml
+          find _site \( -name '*.html' -o -name robots.txt -o -name sitemap.xml \) -print0 |
+            xargs -0 sed -i -e "s#https://OWNER.github.io/vm-portal/#${url}#g" \
+                            -e "s#github.com/OWNER/vm-portal#github.com/${REPO}#g"
+          ! grep -rn --include='*.html' --include=robots.txt --include=sitemap.xml "OWNER" _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
