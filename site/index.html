@@ -237,7 +237,7 @@
         <p>On a Linux Docker host that can reach vCenter or a Proxmox VE node:</p>
 <pre class="code"><code>git clone https://github.com/OWNER/vm-portal
 cd vm-portal
-docker compose up -d --build
+docker compose up -d
 docker compose logs portal | grep "setup token"</code></pre>
         <p>Open <code>http://&lt;docker-host&gt;:8080</code> and enter the setup token. A wizard connects
           your first backend, a vCenter or a Proxmox VE cluster (with dropdowns for where VMs go), the IP

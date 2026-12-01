@@ -69,9 +69,14 @@ browser ──► FastAPI + htmx ──► jobs (in-process; logs in /data/jobs)
 
 ```sh
 git clone <this repository> vm-portal && cd vm-portal
-docker compose up -d --build
+docker compose up -d
 docker compose logs portal | grep "setup token"
 ```
+
+`docker compose up` pulls the released image that `compose.yaml` names from
+GitHub's container registry; its build provenance is signed (see
+[Releases](#releases)). To build from the checked-out source instead, run
+`docker compose up -d --build`.
 
 Open `http://<docker-host>:8080`. On first start the portal asks for the
 one-time setup token from the log (so nobody else on the network can claim the
@@ -115,6 +120,9 @@ needed before the database can be opened. Optional environment variables (`.env`
 The data volume (`portal-data`) holds the database, keys, OpenTofu state and
 logs. The OpenTofu state is how the portal knows which VM on a backend is which,
 so **set up backups** before you rely on the portal.
+
+**Upgrading**: take a backup first, then `git pull && docker compose up -d`.
+What changed is in [CHANGELOG.md](CHANGELOG.md).
 
 Upgrading from a version before backends: the vCenter connection and IP pool
 that were global settings become the first backend, named "vCenter", and every
@@ -349,6 +357,23 @@ terraform/proxmox/  the same for Proxmox VE
 build/keys/     release signing keys the Dockerfile verifies tools with
 tests/          pytest suite
 ```
+
+## Releases
+
+Releases are tagged `vX.Y.Z`; [CHANGELOG.md](CHANGELOG.md) lists what each one
+changed. A tag runs `.github/workflows/release.yml`, which runs the tests, builds
+the image, checks the bundled Packer and OpenTofu like CI does, pushes it to
+`ghcr.io` and publishes a signed build provenance attestation (SLSA, via
+Sigstore). Check that an image was built from this repository by its workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/<owner>/vm-portal:<version> --repo <owner>/vm-portal
+```
+
+To release: move the changes under *Unreleased* in `CHANGELOG.md` to a new
+version, set the same version in `app/__init__.py` and in `compose.yaml`'s
+image, merge, then push the tag. The workflow refuses a tag that doesn't match
+all three.
 
 ## Website
 

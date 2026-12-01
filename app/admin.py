@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
-from . import backends, config, db, feedback, packer, users
+from . import __version__, backends, config, db, feedback, packer, users
 from .auth import client_ip, current_user, require_admin, require_user, start_session
 from .config import SECRET_FIELDS, SECTIONS, Settings, env_overrides, get_settings
 from .platforms import PLATFORMS
@@ -356,6 +356,7 @@ def system_info(request: Request) -> dict:
         "overrides": sorted(env_overrides() | (config.env_fields() & config.BACKEND_FIELDS)),
         "tools": {t: bool(shutil.which(t)) for t in ("tofu", "packer", "xorriso")},
         "https": request.url.scheme == "https",
+        "version": __version__,
     }
 
 

@@ -1,0 +1,114 @@
+name: Release
+
+# Push a tag vX.Y.Z to publish that version: the same tests as CI, then the image on ghcr.io
+# with a signed build provenance attestation, then a GitHub release with the changelog's notes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # the GitHub release
+      packages: write       # the image on ghcr.io
+      id-token: write       # Sigstore signing of the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the tag, app/__init__.py, compose.yaml and CHANGELOG.md agree
+        id: version
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::Tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          app=$(python3 -c 'import ast; m = ast.parse(open("app/__init__.py").read()); print(next(n.value.value for n in m.body if isinstance(n, ast.Assign) and n.targets[0].id == "__version__"))')
+          [ "$app" = "$version" ] || { echo "::error::app/__init__.py says $app"; exit 1; }
+          grep -Eq "^    image: ghcr\.io/[^/]+/vm-portal:${version//./\\.}\$" compose.yaml \
+            || { echo "::error::compose.yaml doesn't name vm-portal:$version"; exit 1; }
+          grep -q "^## \[$version\] - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no dated section for $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image (verifies tool signatures)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ steps.version.outputs.image }}
+        run: |
+          docker build \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=Apache-2.0 \
+            --label org.opencontainers.image.description="Self-service VMs on VMware vSphere and Proxmox VE" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+
+      - name: Check the image
+        run: build/check-image.sh "${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}"
+
+      - name: Push to ghcr.io
+        id: push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ steps.version.outputs.image }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          docker logout ghcr.io
+
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.version.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Create the GitHub release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ steps.version.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # This version's section of CHANGELOG.md, without its heading
+          awk -v v="$VERSION" '
+            index($0, "## [" v "] ") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          ### Image
+
+          \`\`\`
+          docker pull $IMAGE:$VERSION
+          \`\`\`
+
+          Digest: \`$DIGEST\`. Check that it was built here:
+
+          \`\`\`
+          gh attestation verify oci://$IMAGE:$VERSION --repo $GITHUB_REPOSITORY
+          \`\`\`
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "vm-portal $VERSION" --notes-file notes.md

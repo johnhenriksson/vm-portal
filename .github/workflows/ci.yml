@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:   # the release workflow runs the same checks before it publishes
 
 permissions:
   contents: read
@@ -35,21 +36,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build image (verifies tool signatures)
         run: docker build -t vm-portal:ci .
-      - name: Validate the built-in image definitions with the bundled Packer
-        run: |
-          docker run --rm -e DATA_DIR=/tmp/d -e PYTHONPATH=/app --entrypoint python vm-portal:ci -c "
-          from app import editor, images
-          for img in images.catalog():
-              assert img.usable, (img.id, img.error)
-              ok, out = editor.packer_check(img)  # syntax, then with the portal's variables
-              print(img.id, out)
-              assert ok
-          "
-      - name: Validate the OpenTofu modules (vSphere, Proxmox VE) with the bundled providers
-        run: |
-          docker run --rm --entrypoint sh vm-portal:ci -ec '
-          for m in vm proxmox; do
-            cp -r /app/terraform/$m /tmp/$m
-            tofu -chdir=/tmp/$m init -input=false -backend=false > /dev/null
-            tofu -chdir=/tmp/$m validate
-          done'
+      - name: Validate the image definitions and OpenTofu modules with the bundled tools
+        run: build/check-image.sh vm-portal:ci

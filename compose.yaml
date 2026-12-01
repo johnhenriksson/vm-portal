@@ -1,7 +1,9 @@
 services:
   portal:
+    # The released image (built and attested by .github/workflows/release.yml). `docker compose
+    # up --build` builds this checkout instead.
+    image: ghcr.io/johnhenriksson/vm-portal:0.1.0
     build: .
-    image: vm-portal:latest
     # Host networking lets the IP scanner see the LAN's ARP table and lets
     # Packer reach build VMs directly. The portal listens on $PORT (8080).
     network_mode: host

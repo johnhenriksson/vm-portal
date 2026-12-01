@@ -70,6 +70,16 @@ def test_system_tab_lists_env_only_values_without_secrets():
             assert var in page
         assert "x" * 40 not in page and "vc-secret" not in page  # SECRET_KEY / vCenter password values
         assert "VSPHERE_SERVER" in page  # listed as an environment override
+        from app import __version__
+        assert f"<code>{__version__}</code>" in page
+
+
+def test_version_is_only_shown_to_admins():
+    """Anonymous visitors don't learn which version runs (and so which fixes it lacks)."""
+    from app import __version__
+    with client() as c:
+        assert __version__ not in c.get("/login").text
+        assert __version__ not in c.get("/healthz").text
 
 
 def test_packer_http_ip_setting():

@@ -241,6 +241,7 @@
   <div class="card">
     <div class="card-head">Status</div>
     <div class="card-body">
+      <p>Version: <code>{{ system.version }}</code></p>
       <p>Connection: {% if system.https %}<span class="badge ready plain">HTTPS</span>{% else %}<span class="badge failed plain">Plain HTTP</span>{% endif %}</p>
       <p>Tools: {% for t, ok in system.tools.items() %}<code>{{ t }}</code> {{ "✓" if ok else "missing" }}{{ " · " if not loop.last }}{% endfor %}</p>
     </div>
