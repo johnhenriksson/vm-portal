@@ -1,3 +1,4 @@
+import base64
 import json
 import shutil
 
@@ -60,7 +61,13 @@ def test_full_backup_contents_and_what_stays_out(keypair):
     names = " ".join(files)
     for never in ("encryption.key", "session.key", "packer_ssh_key", "revoked", ".terraform", "history", ".plan"):
         assert never not in names
-    assert crypto.fernet()._signing_key not in data and b"stored-secret" not in data
+    assert b"stored-secret" not in data
+    # The encryption key, encoded or raw (Fernet's signing and encryption halves), never goes in
+    from app.config import get_bootstrap
+    key = get_bootstrap().encryption_key
+    key = key.encode() if key else crypto._key_file("encryption.key", lambda: b"")
+    raw = base64.urlsafe_b64decode(key)
+    assert len(raw) == 32 and key not in data and raw[:16] not in data and raw[16:] not in data
     assert "jobs/1.log" not in collect.full("boss")[0]  # logs only on request
 
 
