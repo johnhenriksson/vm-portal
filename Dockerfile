@@ -39,8 +39,12 @@ RUN set -eux; \
     /out/tofu version; /out/packer version
 
 # Packer plugins (checksum-verified by `packer plugins install` against the release's SHA256SUMS).
+# Packer looks the versions up on GitHub's API, which allows 60 anonymous requests an hour per
+# address; shared CI runners run out. CI passes its read-only token as a build secret, which
+# never lands in a layer; without one (a local build) the lookup is anonymous as before.
 ENV PACKER_PLUGIN_PATH=/opt/packer-plugins
-RUN /out/packer plugins install github.com/hashicorp/vsphere v${PACKER_VSPHERE_PLUGIN_VERSION} \
+RUN --mount=type=secret,id=github_token,env=PACKER_GITHUB_API_TOKEN \
+    /out/packer plugins install github.com/hashicorp/vsphere v${PACKER_VSPHERE_PLUGIN_VERSION} \
  && /out/packer plugins install github.com/hashicorp/proxmox v${PACKER_PROXMOX_PLUGIN_VERSION}
 
 # The providers for VM jobs (vSphere, Proxmox VE), baked in so jobs never download from a

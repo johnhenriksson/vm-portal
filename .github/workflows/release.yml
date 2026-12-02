@@ -49,8 +49,9 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           IMAGE: ${{ steps.version.outputs.image }}
+          GITHUB_TOKEN: ${{ github.token }}   # for Packer's plugin lookup; a build secret
         run: |
-          docker build \
+          docker build --secret id=github_token,env=GITHUB_TOKEN \
             --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.revision="$GITHUB_SHA" \

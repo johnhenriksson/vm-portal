@@ -35,6 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build image (verifies tool signatures)
-        run: docker build -t vm-portal:ci .
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # for Packer's plugin lookup; a build secret
+        run: docker build --secret id=github_token,env=GITHUB_TOKEN -t vm-portal:ci .
       - name: Validate the image definitions and OpenTofu modules with the bundled tools
         run: build/check-image.sh vm-portal:ci
