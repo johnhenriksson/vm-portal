@@ -43,6 +43,20 @@ def user_data(password: str, keys: list[str]) -> str:
         "icacls.exe $f /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null",
         "New-Item -ItemType Directory -Force 'C:\\ProgramData\\vm-portal' | Out-Null",
         "Set-Content 'C:\\ProgramData\\vm-portal\\firstboot.txt' ('user-data done ' + (Get-Date -Format o))",
+        # Each Cloudbase-Init run (the specialize pass, the service; more than one on first
+        # boot) copies the seed to C:\Windows\Temp\tmp* and tries to delete the copy when
+        # done, but the files keep the CD's ReadOnly flag and the delete fails, leaving this
+        # very script (with the password) on disk. Delete every copy: the data is loaded.
+        "Get-ChildItem \"$env:windir\\Temp\" -Directory -Filter 'tmp*' | "
+        "Where-Object { Test-Path (Join-Path $_.FullName 'user-data') } | "
+        "ForEach-Object { Get-ChildItem $_.FullName -File -Force | ForEach-Object { $_.Attributes = 'Normal' }; "
+        "Remove-Item $_.FullName -Recurse -Force }",
+        # Cloudbase-Init runs this from C:\Windows\Temp\<guid>.ps1 and leaves it there
+        # ($PSCommandPath didn't name it). Delete every user-data script there.
+        "Add-Content 'C:\\ProgramData\\vm-portal\\firstboot.txt' \"PSCommandPath=[$PSCommandPath]\"",
+        "Get-ChildItem \"$env:windir\\Temp\" -Filter '*.ps1' -File -Force | "
+        "Where-Object { (Get-Content -LiteralPath $_.FullName -TotalCount 1) -eq '#ps1_sysnative' } | "
+        "Remove-Item -Force",
         "",
     ])
 

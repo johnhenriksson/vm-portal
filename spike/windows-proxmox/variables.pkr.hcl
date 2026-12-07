@@ -47,6 +47,15 @@ variable "virtio_iso_file" {
   type        = string
   description = "The admin's virtio-win ISO on the ISO storage (Proxmox recommends 0.1.302 as of 2026-12)"
 }
+variable "virtio_os_dir" {
+  type        = string
+  default     = "2k25"
+  description = "The virtio-win folder for this Windows version (2k25, 2k22). Only one: Setup fails with 0x80070103 when it's offered two versions of a driver."
+  validation {
+    condition     = can(regex("^(2k25|2k22|2k19|w11|w10)$", var.virtio_os_dir))
+    error_message = "One of 2k25, 2k22, 2k19, w11, w10."
+  }
+}
 variable "image_index" {
   type        = number
   default     = 2

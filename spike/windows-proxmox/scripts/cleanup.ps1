@@ -16,6 +16,21 @@ Remove-ItemProperty $wl -Name DefaultPassword -ErrorAction SilentlyContinue
 # Copies of the answer file (they had the build password).
 Remove-Item 'C:\Windows\Panther\unattend*.xml', 'C:\Windows\Panther\autounattend*.xml' -Force -ErrorAction SilentlyContinue
 
+# Setup puts a recovery (WinRE) partition after C: even when the answer file defines none,
+# and a partition there stops C: from growing when a clone gets a bigger disk. Move WinRE
+# into C:\Windows (reagentc /disable does that), delete the partition, give its space to C:,
+# and turn WinRE back on (it then lives on C:).
+$c = Get-Partition -DriveLetter C
+$after = Get-Partition -DiskNumber $c.DiskNumber | Where-Object { $_.Offset -gt $c.Offset }
+if ($after) {
+    reagentc.exe /disable | Out-Null
+    $after | Remove-Partition -Confirm:$false
+    $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
+    if ($max -gt $c.Size) { Resize-Partition -DriveLetter C -Size $max }
+    reagentc.exe /enable | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'reagentc /enable failed: WinRE stays off' }
+}
+
 # The build key. The SSH session Packer has open stays up for the shutdown command.
 Remove-Item (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys') -Force
 # C:\Windows\Temp stays for the spike: the install logs there have no secrets, and this

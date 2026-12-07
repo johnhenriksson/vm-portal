@@ -14,10 +14,11 @@
       <UserLocale>${user_locale}</UserLocale>
     </component>
     <!-- vioscsi (to see the disk) and NetKVM from the virtio-win ISO. Its drive letter isn't
-         known in advance, so try D: to G:; missing paths are skipped. -->
+         known in advance, so try D: to G:; missing paths are skipped. One Windows version
+         only: offered two versions of a driver, Setup stops with 0x80070103. -->
     <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <DriverPaths>
-%{ for i, p in flatten([for d in ["D", "E", "F", "G"] : [for os in virtio_os_dirs : [for drv in ["vioscsi", "NetKVM"] : "${d}:\\${drv}\\${os}\\amd64"]]]) ~}
+%{ for i, p in flatten([for d in ["D", "E", "F", "G"] : [for drv in ["vioscsi", "NetKVM"] : "${d}:\\${drv}\\${virtio_os_dir}\\amd64"]]) ~}
         <PathAndCredentials wcm:action="add" wcm:keyValue="${i + 1}">
           <Path>${p}</Path>
         </PathAndCredentials>

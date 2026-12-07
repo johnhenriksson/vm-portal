@@ -97,7 +97,7 @@ source "proxmox-iso" "windows" {
         input_locale   = var.input_locale
         user_locale    = var.user_locale
         timezone       = var.timezone
-        virtio_os_dirs = ["2k25", "2k22"]
+        virtio_os_dir  = var.virtio_os_dir
         build_password = local.build_password
       })
       "build_authorized_keys" = join("\n", var.ssh_authorized_keys)
@@ -109,9 +109,15 @@ source "proxmox-iso" "windows" {
     ]
   }
 
-  # OVMF: "Press any key to boot from CD or DVD..." only waits a few seconds.
-  boot_wait    = "3s"
-  boot_command = ["<spacebar><wait1s><spacebar><wait1s><spacebar>"]
+  # OVMF: "Press any key to boot from CD or DVD..." waits a few seconds, and when it shows
+  # depends on how fast OVMF gets there (a fixed wait missed it). Keep pressing space for
+  # 30s. A key also stops the Windows Boot Manager's countdown (the evaluation ISO shows a
+  # menu), so finish with Enter, which starts Setup there; once Setup runs, keys do nothing.
+  boot_wait    = "1s"
+  # Still a race (it missed once in four builds): the real definition should avoid the prompt
+  # (the ISO's efisys_noprompt / cdboot_noprompt loader) instead of typing at it. Late keys
+  # are not harmless either: Setup's progress screen has Cancel focused.
+  boot_command = [join("", [for i in range(70) : "<spacebar><wait500ms>"]), "<wait2s><enter>"]
 
   # The built-in OpenSSH Server (Windows Server 2025 has it installed, but off), turned on
   # by first-logon.ps1. No WinRM.

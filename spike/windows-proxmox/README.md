@@ -1,6 +1,6 @@
 # Spike: Windows Server 2025 on Proxmox VE
 
-Throwaway. It answers the open questions in the Windows plan before we write the
+Throwaway. Run on 2026-12-07 (results in plans/windows.md). It answers the open questions in the Windows plan before we write the
 `cloudbase-init` guest driver and `images/windows-server-2025/`. Nothing here is used by
 the portal.
 
@@ -63,9 +63,13 @@ qm resize 9101 scsi0 +20G
 qm start 9101
 ```
 
-Repeat with a static IP: `--ip <addr>/<prefix> --gateway <gw> --dns <dns>`. Try first
-without `--mac` (it matches the adapter name `Ethernet`), then with `--mac` (from the
-clone's Hardware tab). Delete the seed ISOs afterwards: they hold the password.
+Repeat with a static IP: `--ip <addr>/<prefix> --gateway <gw> --dns <dns> --mac <MAC>`
+(the clone's MAC, from its Hardware tab). Without `--mac` Cloudbase-Init 1.1.9 fails on the
+network config and the VM stays on DHCP. Delete the seed ISOs afterwards: they hold the
+password.
+
+On a small thin pool, use linked clones (`--full 0`): the template alone writes ~17 GB, and
+a full clone filling the pool froze the VM in the firmware.
 
 ## 3. What to check (write the answers into plans/windows.md)
 
