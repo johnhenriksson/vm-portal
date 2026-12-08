@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% block title %}Log in · VM Portal{% endblock %}
+{% block title %}Log in · vm-portal{% endblock %}
 {% block public %}
 <div class="login-wrap">
   <div class="login-card">
-    <div class="brand"><span class="brand-mark">{{ icon("server") }}</span> VM Portal</div>
+    <div class="brand"><span class="brand-mark">{{ icon("server") }}</span> vm-portal</div>
     <h1 style="font-size:1.5rem">Log in</h1>
     {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
     {% if notice %}<div class="alert ok" role="status">{{ notice }}</div>{% endif %}

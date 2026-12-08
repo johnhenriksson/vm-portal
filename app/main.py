@@ -55,7 +55,7 @@ class SessionCookies(SessionMiddleware):
 
 
 boot = get_bootstrap()
-app = FastAPI(title="VM Portal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+app = FastAPI(title="vm-portal", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
               dependencies=[Depends(csrf_protect)])
 app.add_middleware(
     SessionCookies,
