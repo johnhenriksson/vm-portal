@@ -305,6 +305,8 @@ def image_choices(tmpls: list) -> list[dict]:
             "login_user": images.login_user(img, cfg),
             "docker": (img is None) or "docker" in img.manifest.features,
             "console_password": driver.supports_console_password,
+            "admin_password": driver.needs_admin_password,
+            "max_name": driver.max_name,
         })
     return out
 
@@ -363,6 +365,8 @@ async def vm_create(
     ssh_keys: str = Form("", max_length=20000),
     console_password: str = Form("", max_length=256),
     console_password_confirm: str = Form("", max_length=256),
+    admin_password: str = Form("", max_length=256),
+    admin_password_confirm: str = Form("", max_length=256),
     compose_yaml: str = Form("", max_length=100000),
     autostart: str = Form(""),
     backend_id: str = Form(""),
@@ -417,6 +421,16 @@ async def vm_create(
         return await fail("This image doesn't support a console password")
     if static_ip and not driver.supports_static_ip:
         return await fail("This image doesn't support static IPs")
+    if len(name) > driver.max_name:
+        return await fail(f"VMs from this image can have names of {driver.max_name} characters at most")
+    if not guests.works_on(driver, b.platform.NAME):
+        return await fail(f"{driver.label} images can't be used on {b.name} yet")
+    admin_pw = None
+    if driver.needs_admin_password:
+        try:
+            admin_pw = guests.cloudbaseinit.validate_admin_password(admin_password, admin_password_confirm)
+        except ValueError as e:
+            return await fail(str(e))
     if not keys and not get_settings().default_ssh_keys:
         return await fail("Add at least one SSH key")
     if db.active_vm(name) or jobs.is_locked(f"vm:{name}"):
@@ -436,7 +450,8 @@ async def vm_create(
                               console_password_hash=console_hash, login_user=images.login_user(img, cfg),
                               guest=driver.name, features=features, image_id=img.id if img else None,
                               network_interface=img.manifest.network_interface if img and img.usable else "en*",
-                              autostart=autostart == "on", backend_id=b.id, location=location or None)
+                              autostart=autostart == "on", backend_id=b.id, location=location or None,
+                              admin_password=admin_pw)
     try:
         job_id = provision.create(req, owner_id=user["id"])
     except ValueError as e:

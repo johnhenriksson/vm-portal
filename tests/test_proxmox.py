@@ -346,11 +346,17 @@ async def test_create_uploads_the_seed_and_clones_the_template_by_id(b, pve, dat
     d = data_dir / "vms" / "new-01"
     d.mkdir(parents=True)
     extra = await proxmox.before_create(b, req, d, Log())
+    md = extra.pop("metadata")
     assert extra == {"template_vmid": 100, "template_node": "pve1", "seed_iso": "local:iso/vm-portal-seed-new-01.iso",
-                     "bios": "seabios", "disk_gb": 25}                  # never below the template's disk
+                     "bios": "seabios", "disk_gb": 25,                  # never below the template's disk
+                     "os_type": "l26", "userdata": ""}                  # the user-data is on the seed only
     upload = next(body for m, p, body in pve.seen if (m, p) == ("POST", "/nodes/pve1/storage/local/upload"))
     assert b'name="content"\r\n\r\niso' in upload and b'filename="vm-portal-seed-new-01.iso"' in upload
     assert b"CIDATA" in upload and b"AAAAkey3" in upload               # the real seed, with the keys
+    # The tfvars keep the seed's own metadata: the clean seed made from it later must have
+    # the same instance id, or the guest sets itself up again on the next boot.
+    instance = re.search(r"instance-id: (\S+)", md).group(1)
+    assert instance.encode() in upload
     assert not list(d.iterdir())                                        # nothing left behind locally
     assert set(proxmox.tf_placement(b)) | set(extra) | {"name"} >= {"node", "datastore", "bridge", "template_vmid"}
 

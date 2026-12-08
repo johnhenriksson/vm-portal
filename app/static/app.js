@@ -226,7 +226,16 @@
       if (!row) return;
       applyMinDisk(+picked.dataset.minDisk || 0);
       form.querySelectorAll("[data-show-login-user]").forEach((el) => (el.textContent = row.dataset.loginUser));
-      for (const [need, attr] of [["docker", "docker"], ["console-password", "consolePassword"]]) {
+      const maxName = +row.dataset.maxName || 32;
+      const nameInput = form.querySelector("input[name=name]");
+      if (nameInput) {
+        nameInput.maxLength = maxName;
+        nameInput.pattern = `[a-z][a-z0-9\\-]{1,${maxName - 2}}[a-z0-9]`;
+      }
+      form.querySelectorAll("[data-max-name-show]").forEach((el) => (el.textContent = maxName));
+      form.querySelectorAll("[data-name-limit]").forEach((el) => (el.hidden = maxName >= 32));
+      for (const [need, attr] of [["docker", "docker"], ["console-password", "consolePassword"],
+                                  ["admin-password", "adminPassword"]]) {
         const on = row.dataset[attr] === "yes";
         form.querySelectorAll(`[data-needs=${need}]`).forEach((box) => {
           box.hidden = !on;

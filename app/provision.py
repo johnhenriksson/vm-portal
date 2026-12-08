@@ -49,11 +49,15 @@ class VMRequest:
     ip_prefix: int = 24
     ip_gateway: str = ""
     ip_dns: tuple[str, ...] = ()
+    # Windows (drivers with needs_admin_password): in plain text, so never stored, logged or
+    # shown; it lives in this request and on the seed until the first boot has read it.
+    admin_password: str | None = field(default=None, repr=False)
+    mac: str | None = None                      # the VM's MAC, set before the clone (drivers with needs_mac)
 
 
-def validate_name(name: str) -> str:
-    if not NAME_RE.match(name):
-        raise ValueError("Name must be 3-32 chars: lowercase letters, digits and '-', starting with a letter")
+def validate_name(name: str, max_len: int = 32) -> str:
+    if not NAME_RE.match(name) or len(name) > max_len:
+        raise ValueError(f"Name must be 3-{max_len} chars: lowercase letters, digits and '-', starting with a letter")
     return name
 
 
@@ -166,8 +170,18 @@ def with_network(req: VMRequest, b: backends.Backend) -> VMRequest:
 
 
 def prepared(req: VMRequest, b: backends.Backend) -> VMRequest:
-    """The request as the backend needs it: its network, and how the guest reports its first boot."""
-    return replace(with_network(req, b), firstboot_report=getattr(b.platform, "FIRSTBOOT_REPORT", None))
+    """The request as the backend needs it: its network, how the guest reports its first
+    boot, and a MAC when the guest driver needs to know it in advance."""
+    driver = guests.get(req.guest)
+    if not guests.works_on(driver, b.platform.NAME):
+        raise ValueError(f"{driver.label} images can't be used on {b.name} yet")
+    mac = req.mac
+    if driver.needs_mac and not mac:
+        new_mac = getattr(b.platform, "new_mac", None)
+        if new_mac is None:
+            raise ValueError(f"{b.name} can't give the VM a MAC address in advance")
+        mac = new_mac()
+    return replace(with_network(req, b), firstboot_report=getattr(b.platform, "FIRSTBOOT_REPORT", None), mac=mac)
 
 
 def create(req: VMRequest, owner_id: int | None = None) -> int:
@@ -220,7 +234,7 @@ def create(req: VMRequest, owner_id: int | None = None) -> int:
         on_failure=lambda: db.execute("UPDATE vms SET status='failed' WHERE id=?", (vm_id,)),
     )
     db.execute("UPDATE vms SET last_job_id=? WHERE id=?", (job_id, vm_id))
-    if req.guest == "cloud-init" and firstboot.tracked(pf):
+    if firstboot.tracked(pf):
         db.execute("UPDATE vms SET firstboot_state='waiting', firstboot_since=? WHERE id=?", (db.now(), vm_id))
         firstboot.ensure_watching()
     return job_id
