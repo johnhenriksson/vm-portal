@@ -2,7 +2,7 @@
 {% from "_status.html" import badge, power %}
 {% from "_icons.html" import os_icon %}
 {% from "_links.html" import link %}
-{% block title %}{{ vm.name }} · VM Portal{% endblock %}
+{% block title %}{{ vm.name }} · vm-portal{% endblock %}
 {% block content %}
 {# Never a link-local address: VMs recorded before the portal filtered them may still have one. #}
 {% set ip = (info.ip if info else None) or (vm.ip if vm.ip and ":" not in vm.ip and not vm.ip.startswith("169.254.") else None) %}

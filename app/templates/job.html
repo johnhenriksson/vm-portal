@@ -2,7 +2,7 @@
 {% from "_status.html" import badge %}
 {% from "_links.html" import link %}
 {% set kind_labels = {"vm-create": "Create VM", "vm-destroy": "Destroy VM", "vm-resize": "Resize VM", "packer-build": "Template build"} %}
-{% block title %}Job #{{ job.id }} · VM Portal{% endblock %}
+{% block title %}Job #{{ job.id }} · vm-portal{% endblock %}
 {% block content %}
 <div class="crumbs"><a href="/jobs">Jobs</a> / #{{ job.id }}</div>
 <div class="page-head">
