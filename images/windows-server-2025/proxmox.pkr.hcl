@@ -87,12 +87,17 @@ source "proxmox-iso" "windows" {
     ]
   }
 
-  # OVMF: "Press any key to boot from CD or DVD..." waits a few seconds, and when it shows
-  # depends on how fast OVMF gets there (a fixed wait missed it). Keep pressing space for
-  # 35 s. A key also stops the Windows Boot Manager's countdown (the evaluation ISO shows a
-  # menu), so finish with Enter, which starts Setup there. Still a race: it missed once in
-  # four builds of the spike (start the build again). Not typing at all would need the ISO
-  # rebuilt with its no-prompt loader (efisys_noprompt).
+  # Disk first, then the Windows ISO, and nothing else. Without an order OVMF tried the
+  # other CDs and network boot (PXE) first and reached the ISO's prompt after the keys
+  # below had stopped ("BdsDxe: No bootable option or device was found"). The empty disk
+  # fails at once, so the prompt shows within seconds; after Setup's reboots, and in clones,
+  # the installed disk boots and the ISO is never asked again.
+  boot = "order=scsi0;ide0"
+
+  # OVMF: "Press any key to boot from CD or DVD..." waits a few seconds. Keep pressing space
+  # for 35 s. A key also stops the Windows Boot Manager's countdown (the evaluation ISO
+  # shows a menu), so finish with Enter, which starts Setup there. Not typing at all would
+  # need the ISO rebuilt with its no-prompt loader (efisys_noprompt).
   boot_wait    = "1s"
   boot_command = [join("", [for i in range(70) : "<spacebar><wait500ms>"]), "<wait2s><enter>"]
 
@@ -101,5 +106,5 @@ source "proxmox-iso" "windows" {
   communicator         = "ssh"
   ssh_username         = "Administrator"
   ssh_private_key_file = var.ssh_private_key_file
-  ssh_timeout          = "90m"
+  ssh_timeout          = "60m" # Setup and the first logon take about 25 min
 }
