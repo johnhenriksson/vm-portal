@@ -398,19 +398,19 @@ def test_tofu_and_packer_get_the_pinned_certificate(b, pve, data_dir):
 
 
 def test_certificate_names_and_addresses():
-    names = ["127.0.0.1", "::1", "192.168.254.111", "pve-1", "pve-1.lab.example", "*.pve.example"]
-    assert proxmox.covers(names, "192.168.254.111") and proxmox.covers(names, "[::1]")
-    assert not proxmox.covers(names, "10.128.128.76")
+    names = ["127.0.0.1", "::1", "198.51.100.11", "pve-1", "pve-1.lab.example", "*.pve.example"]
+    assert proxmox.covers(names, "198.51.100.11") and proxmox.covers(names, "[::1]")
+    assert not proxmox.covers(names, "192.0.2.76")
     assert proxmox.covers(names, "PVE-1.lab.example.") and proxmox.covers(names, "node3.pve.example")
     assert not proxmox.covers(names, "a.b.pve.example") and not proxmox.covers(names, "pve.example")
-    assert not proxmox.covers(["10.128.128.76"], "pve-1")      # an address in the cert is no name
+    assert not proxmox.covers(["192.0.2.76"], "pve-1")      # an address in the cert is no name
     assert not proxmox.covers([], "127.0.0.1")                  # CN only: Go refuses it
 
 
 @pytest.fixture
 def stale_pve(tmp_path):
     """A node whose address changed after Proxmox made its certificate."""
-    fake = FakePve(tmp_path, san=("::1", "192.168.254.111", "pve1"))
+    fake = FakePve(tmp_path, san=("::1", "198.51.100.11", "pve1"))
     proxmox.close()
     yield fake
     fake.server.shutdown()
@@ -425,7 +425,7 @@ def test_a_certificate_for_another_address_stops_builds_and_vms_early(stale_pve,
         "proxmox_server": stale_pve.address, "proxmox_token_id": TOKEN_ID, "proxmox_token_secret": SECRET,
         "proxmox_fingerprint": stale_pve.fingerprint, "proxmox_node": "pve1", "proxmox_storage": "local-lvm",
         "proxmox_iso_storage": "local", "proxmox_bridge": "vmbr0"}, by="test"))
-    with pytest.raises(RuntimeError, match=r"valid for ::1, 192\.168\.254\.111, pve1, not for 127\.0\.0\.1.*"
+    with pytest.raises(RuntimeError, match=r"valid for ::1, 198\.51\.100\.11, pve1, not for 127\.0\.0\.1.*"
                                            r"pvecm updatecerts --force"):
         proxmox.tf_env(b)
     with pytest.raises(RuntimeError, match="not for 127.0.0.1"):
