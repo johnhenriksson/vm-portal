@@ -22,7 +22,7 @@ source).
 |---|---|---|---|
 | [OpenTofu](https://opentofu.org) | see `Dockerfile` | MPL-2.0 | Provisions VMs. Signature-verified at build. |
 | [Packer](https://www.packer.io) | see `Dockerfile` | **BUSL-1.1** | Builds templates. Signature-verified at build. |
-| [packer-plugin-vsphere](https://github.com/hashicorp/packer-plugin-vsphere) | see `Dockerfile` | MPL-2.0 | |
+| [packer-plugin-vsphere](https://github.com/vmware/packer-plugin-vsphere) | see `Dockerfile` | MPL-2.0 | |
 | [terraform-provider-vsphere](https://github.com/vmware/terraform-provider-vsphere) | `~> 2.17` | MPL-2.0 | Mirrored into the image. |
 | [packer-plugin-proxmox](https://github.com/hashicorp/packer-plugin-proxmox) | see `Dockerfile` | MPL-2.0 | |
 | [terraform-provider-proxmox](https://github.com/bpg/terraform-provider-proxmox) (bpg) | `~> 0.121` | MPL-2.0 | Mirrored into the image. |

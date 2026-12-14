@@ -16,9 +16,10 @@ RUN apt-get update \
 COPY build/keys/ /keys/
 RUN set -eux; \
     export GNUPGHOME=/tmp/gnupg; mkdir -m 700 "$GNUPGHOME"; \
-    gpg --batch --import /keys/hashicorp.asc /keys/opentofu.asc; \
+    gpg --batch --import /keys/hashicorp.asc /keys/opentofu.asc /keys/broadcom-packer-plugins.asc; \
     gpg --batch --list-keys --with-colons | grep -q '^fpr:::::::::C874011F0AB405110D02105534365D9472D7468F:'; \
     gpg --batch --list-keys --with-colons | grep -q '^fpr:::::::::E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80:'; \
+    gpg --batch --list-keys --with-colons | grep -q '^fpr:::::::::35A785679DBCD9EC538063E51417BA833615A23D:'; \
     mkdir /dl /out; cd /dl; \
     # OpenTofu (MPL-2.0): signed SHA256SUMS, then the zip's checksum
     base=https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}; \
@@ -38,14 +39,30 @@ RUN set -eux; \
     unzip -q "packer_${PACKER_VERSION}_linux_amd64.zip" packer -d /out; \
     /out/tofu version; /out/packer version
 
-# Packer plugins (checksum-verified by `packer plugins install` against the release's SHA256SUMS).
-# Packer looks the versions up on GitHub's API, which allows 60 anonymous requests an hour per
-# address; shared CI runners run out. CI passes its read-only token as a build secret, which
-# never lands in a layer; without one (a local build) the lookup is anonymous as before.
+# Packer plugins: the same procedure. Each release's SHA256SUMS must be signed by that plugin's
+# publisher, checked against its pinned key (the vSphere plugin moved from HashiCorp to Broadcom,
+# which signs with its own); `packer plugins install --path` then installs the verified binary.
+# Downloading them here keeps Packer off GitHub's API, whose anonymous limit CI runners run out of.
 ENV PACKER_PLUGIN_PATH=/opt/packer-plugins
-RUN --mount=type=secret,id=github_token,env=PACKER_GITHUB_API_TOKEN \
-    /out/packer plugins install github.com/hashicorp/vsphere v${PACKER_VSPHERE_PLUGIN_VERSION} \
- && /out/packer plugins install github.com/hashicorp/proxmox v${PACKER_PROXMOX_PLUGIN_VERSION}
+RUN set -eux; \
+    export GNUPGHOME=/tmp/gnupg; cd /dl; \
+    for plugin in \
+        vsphere:vmware:${PACKER_VSPHERE_PLUGIN_VERSION}:35A785679DBCD9EC538063E51417BA833615A23D \
+        proxmox:hashicorp:${PACKER_PROXMOX_PLUGIN_VERSION}:C874011F0AB405110D02105534365D9472D7468F; do \
+      set -- $(echo "$plugin" | tr : ' '); name=$1; owner=$2; version=$3; key=$4; \
+      file=packer-plugin-${name}_v${version}; \
+      base=https://github.com/${owner}/packer-plugin-${name}/releases/download/v${version}; \
+      curl -fsSLO "$base/${file}_SHA256SUMS"; \
+      curl -fsSLO "$base/${file}_SHA256SUMS.sig"; \
+      gpg --batch --status-fd 1 --verify "${file}_SHA256SUMS.sig" "${file}_SHA256SUMS" > status; \
+      grep -q "^\[GNUPG:\] VALIDSIG .* ${key}\$" status; \
+      zip=$(grep -o " ${file}_x[0-9.]*_linux_amd64.zip\$" "${file}_SHA256SUMS" | tr -d ' '); \
+      curl -fsSLO "$base/$zip"; \
+      grep " $zip\$" "${file}_SHA256SUMS" | sha256sum -c -; \
+      unzip -q "$zip" -d "/dl/$name"; \
+      /out/packer plugins install --path "/dl/$name/${zip%.zip}" "github.com/hashicorp/$name"; \
+    done; \
+    /out/packer plugins installed
 
 # The providers for VM jobs (vSphere, Proxmox VE), baked in so jobs never download from a
 # registry. Mirrored under both registry hostnames so state from Terraform-era VMs still resolves.
