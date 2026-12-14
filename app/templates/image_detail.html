@@ -65,9 +65,19 @@
   <h2 class="sub-head">Parameters</h2>
   <div class="grid-2">
     {% for p in m.parameters %}
+    {% if p.type == "iso" %}
+    {% for b in iso_backends %}
+    <div class="iso-picker" hx-get="/images/defs/{{ img.id }}/isos?backend={{ b.id }}&amp;param={{ p.name }}" hx-trigger="load">
+      <label class="field"><span class="label">{{ p.label }} on {{ b.name }}</span>
+        <input type="text" name="param_{{ p.name }}_{{ b.id }}" value="{{ cfg.param_isos.get(p.name, {}).get(b.id | string, '') or cfg.params.get(p.name, '') }}" class="mono" autocomplete="off">
+        <span class="hint" aria-busy="true">Looking for ISO files on {{ b.name }}…</span></label>
+    </div>
+    {% endfor %}
+    {% else %}
     <label class="field"><span class="label">{{ p.label }}</span>
       <input type="text" name="param_{{ p.name }}" value="{{ cfg.params.get(p.name, '') }}" class="mono" autocomplete="off" spellcheck="false">
       <span class="hint">{{ p.help }}{% if p.default %} Default: <code>{{ p.default }}</code>.{% endif %}</span></label>
+    {% endif %}
     {% endfor %}
   </div>
   {% endif %}

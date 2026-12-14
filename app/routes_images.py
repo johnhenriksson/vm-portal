@@ -2,6 +2,7 @@
 import asyncio
 import fnmatch
 import logging
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -159,17 +160,26 @@ async def image_settings(request: Request, image_id: str, user: dict = Depends(r
     form = await request.form()
     current = images.config(img)
     isos = dict(current.isos)
+    param_isos = {k: dict(v) for k, v in current.param_isos.items()}
+    iso_params = [p for p in img.manifest.parameters if p.type == "iso"]
     for b in backends.all_backends():
         value = form.get(f"iso_{b.id}")
         if isinstance(value, str):
             isos[str(b.id)] = value
+        for p in iso_params:
+            value = form.get(f"param_{p.name}_{b.id}")
+            if isinstance(value, str):
+                param_isos.setdefault(p.name, {})[str(b.id)] = value
     data = {
         "enabled": form.get("enabled") == "on",
         "iso_url": current.iso_url,
         "isos": isos,
         "cpus": form.get("cpus"), "memory_mb": form.get("memory_mb"), "disk_mb": form.get("disk_mb"),
         "keep": form.get("keep"),
-        "params": {p.name: str(form.get(f"param_{p.name}", "")).strip() for p in img.manifest.parameters},
+        # An ISO parameter's old single value stays as the fallback until every backend has its own.
+        "params": {p.name: (current.params.get(p.name, "") if p.type == "iso"
+                            else str(form.get(f"param_{p.name}", "")).strip()) for p in img.manifest.parameters},
+        "param_isos": param_isos,
     }
     try:
         cfg = images.validate_config(img, data)
@@ -203,13 +213,23 @@ async def image_build(request: Request, image_id: str, user: dict = Depends(requ
 
 
 @router.get("/images/defs/{image_id}/isos")
-async def image_isos(request: Request, image_id: str, backend: str = ""):
+async def image_isos(request: Request, image_id: str, backend: str = "", param: str = ""):
     """htmx: ISO picker for this image on one backend, preselecting one that matches the
-    manifest's pattern."""
+    manifest's pattern: the installer, or an ISO parameter (param)."""
     img = _image_or_404(image_id)
     b = _backend_or_404(backend)
     cfg = images.config(img) if img.usable else None
-    value = images.iso_for(cfg, b) if cfg else ""
+    p = next((x for x in img.manifest.parameters if x.name == param and x.type == "iso"), None) \
+        if img.usable and param else None
+    if param and p is None:
+        raise HTTPException(404, "No such ISO parameter")
+    if p is not None:
+        value, match, hint = images.param_value(cfg, p, b), p.match, p.help
+        field, label = f"param_{p.name}_{b.id}", f"{p.label} on {b.name}"
+    else:
+        value = images.iso_for(cfg, b) if cfg else ""
+        match, hint = (img.manifest.iso.match, img.manifest.iso.hint) if img.usable else ("", "")
+        field, label = f"iso_{b.id}", f"Installer ISO on {b.name}"
     isos, error = None, health.blocked(b)
     if error is None:
         try:
@@ -217,8 +237,14 @@ async def image_isos(request: Request, image_id: str, backend: str = ""):
             health.succeeded(b)
         except Exception as e:  # noqa: BLE001 - shown next to a plain text field
             error = (health.failed(b, e) and health.blocked(b)) or getattr(e, "msg", None) or str(e)
-    if isos and not value and img.usable and img.manifest.iso.match:
-        value = next((i for i in isos if fnmatch.fnmatch(b.platform.iso_name(i), img.manifest.iso.match)), "")
+    if isos and not value and match:
+        # The newest, by name (virtio-win-0.1.285 < 0.1.302; dated installer names sort too).
+        value = max((i for i in isos if fnmatch.fnmatch(b.platform.iso_name(i), match)),
+                    key=lambda i: _natural(b.platform.iso_name(i)), default="")
     return render(request, "_iso_picker.html", isos=isos, value=value, error_text=error, backend=b,
-                  hint=img.manifest.iso.hint if img.usable else "")
+                  hint=hint, field_name=field, label=label)
+
+
+def _natural(name: str) -> list:
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", name)]
 
