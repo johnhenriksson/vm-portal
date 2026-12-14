@@ -217,12 +217,12 @@ def proxmox_access(inv: dict, chosen: dict) -> list[str]:
     """Why the dropdowns are empty, or what the API token can't do yet. Proxmox lists only
     what a token may see, without saying that it left things out."""
     privileges = inv.get("privileges")
+    out = [inv["certificate_problem"]] if inv.get("certificate_problem") else []
     if privileges == []:
-        return ["This API token has no permissions in Proxmox, so it sees no storages or networks. A "
+        return out + ["This API token has no permissions in Proxmox, so it sees no storages or networks. A "
                 "privilege-separated token gets none of its user's permissions: give the token itself a role "
                 "under Datacenter > Permissions > Add > API Token Permission (the README lists the privileges), "
                 "then press the button above again."]
-    out = []
     missing = inv.get("missing_privileges") or []
     if missing:
         out.append("This API token lacks privileges the portal needs: " + ", ".join(missing) + ". Add them to "
