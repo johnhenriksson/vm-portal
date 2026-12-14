@@ -200,6 +200,31 @@ def rewrite_link(href: str, source: str) -> str:
     return f"{REPO}/{kind}/main/{target}" + (f"#{frag}" if frag else "")
 
 
+# Python-Markdown's fenced_code only sees fences at the start of a line. A fence indented in a
+# list item (the README's pveum commands, a step of the backup guide) came out as one line of
+# inline code. Render those blocks here and hand Markdown the finished <pre> in their place.
+NESTED_FENCE = re.compile(r"^(?P<indent>[ \t]+)(?P<fence>`{3,})(?P<lang>[\w+-]*)[ \t]*\n"
+                          r"(?P<code>.*?)^(?P=indent)(?P=fence)[ \t]*$", re.M | re.S)
+
+
+class NestedFences(markdown.preprocessors.Preprocessor):
+    def run(self, lines: list[str]) -> list[str]:
+        def block(m: re.Match) -> str:
+            indent = m["indent"]
+            code = "\n".join(line[len(indent):] if line.startswith(indent) else line.lstrip()
+                             for line in m["code"].rstrip("\n").split("\n"))
+            lang = f' class="language-{m["lang"]}"' if m["lang"] else ""
+            return indent + self.md.htmlStash.store(f"<pre><code{lang}>{esc(code)}\n</code></pre>")
+        return NESTED_FENCE.sub(block, "\n".join(lines)).split("\n")
+
+
+def unrendered_fences(body: str) -> list[str]:
+    """Code blocks Markdown didn't recognise: inline code that still starts with a fence's
+    language word and a line break, or a fence left in the text."""
+    return re.findall(r"<code>(?:sh|bash|yaml|json|ini|text|console|hcl)\n[^<]{0,60}", body) + \
+        re.findall(r"^.{0,60}```.*$", re.sub(r"<pre>.*?</pre>", "", body, flags=re.S), re.M)
+
+
 def render_doc(page: Page) -> str:
     text = (ROOT / page.source).read_text(encoding="utf-8")
     if page.source == "README.md":
@@ -214,7 +239,10 @@ def render_doc(page: Page) -> str:
     # scripts anyway, but escape it rather than pass it through.
     md.preprocessors.deregister("html_block")
     md.inlinePatterns.deregister("html")
+    md.preprocessors.register(NestedFences(md), "nested_fences", 27)   # after whitespace (30), before fences (25)
     body = md.convert(text)
+    if bad := unrendered_fences(body):
+        sys.exit(f"{page.source}: a code block wasn't rendered as one: {bad[0]!r}")
     body = re.sub(r'(<h1[^>]*>.*?)<a class="headerlink"[^>]*>#</a>(</h1>)', r"\1\2", body, count=1)
     body = re.sub(r'href="([^"]*)"',
                   lambda m: f'href="{esc(rewrite_link(html.unescape(m.group(1)), page.source))}"', body)
