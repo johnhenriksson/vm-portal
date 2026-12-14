@@ -389,9 +389,9 @@ def _build_staging(plan: FullRestore, by: str) -> Path:
         ts = db.now()
         for u in plan.users:
             c.execute("INSERT INTO users (id, username, password_hash, role, disabled, session_version, created_at,"
-                      " last_login_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      " last_login_at, theme) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                       (u.id, u.username, u.password_hash, u.role, u.disabled, u.session_version, u.created_at,
-                       u.last_login_at))
+                       u.last_login_at, u.theme))
         for k, v in plan.settings.items():
             c.execute("INSERT INTO settings (key, value, encrypted, updated_at, updated_by) VALUES (?, ?, 0, ?, ?)",
                       (k, json.dumps(v), ts, "restore"))
