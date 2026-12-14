@@ -22,7 +22,7 @@ os.environ.update({
 
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
-    from app import auth, config, db, jobs, power, users
+    from app import auth, config, db, health, jobs, power, users
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.chdir(tmp_path)  # don't pick up a developer's .env
     config.reset_caches()
@@ -32,8 +32,10 @@ def data_dir(tmp_path, monkeypatch):
     auth.reset_session_epoch()
     jobs.paused = None
     power.clear()
+    health.forget()
     yield tmp_path
     power.clear()
+    health.forget()
     config.reset_caches()
     db._conn = None
     auth.reset_session_epoch()

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 
-from . import backends, db, feedback, images, packer
+from . import backends, db, feedback, health, images, packer
 from .auth import client_ip, require_admin
 
 log = logging.getLogger(__name__)
@@ -230,11 +230,13 @@ async def image_isos(request: Request, image_id: str, backend: str = "", param: 
         value = images.iso_for(cfg, b) if cfg else ""
         match, hint = (img.manifest.iso.match, img.manifest.iso.hint) if img.usable else ("", "")
         field, label = f"iso_{b.id}", f"Installer ISO on {b.name}"
-    isos, error = None, None
-    try:
-        isos = await asyncio.wait_for(asyncio.to_thread(b.platform.list_isos, b), timeout=90)
-    except Exception as e:  # noqa: BLE001 - shown next to a plain text field
-        error = getattr(e, "msg", None) or str(e)
+    isos, error = None, health.blocked(b)
+    if error is None:
+        try:
+            isos = await asyncio.wait_for(asyncio.to_thread(b.platform.list_isos, b), timeout=90)
+            health.succeeded(b)
+        except Exception as e:  # noqa: BLE001 - shown next to a plain text field
+            error = (health.failed(b, e) and health.blocked(b)) or getattr(e, "msg", None) or str(e)
     if isos and not value and match:
         # The newest, by name (virtio-win-0.1.285 < 0.1.302; dated installer names sort too).
         value = max((i for i in isos if fnmatch.fnmatch(b.platform.iso_name(i), match)),

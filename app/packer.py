@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
-from . import backends, images, jobs
+from . import backends, health, images, jobs
 from .config import get_settings
 
 LOCK_PREFIX = "packer:"
@@ -138,6 +138,8 @@ def preflight(img: images.ImageDef | None = None, cfg: images.ImageConfig | None
                 problems.append(f"{b.name} isn't fully set up (Settings → Backends)")
             elif not b.enabled:
                 problems.append(f"{b.name} is disabled")
+            elif o := health.offline(b):
+                problems.append(health.message(b, o))
             elif not images.iso_for(cfg, b):
                 problems.append(f"Choose the installer ISO for {b.name} in the image's settings")
             for p in img.manifest.parameters:

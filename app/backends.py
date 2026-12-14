@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from . import crypto, db
+from . import crypto, db, health
 from .config import (BACKEND_SECRETS, POOL_FIELDS, BackendFields, env_fields, get_settings)
 
 log = logging.getLogger(__name__)
@@ -295,6 +295,7 @@ def update(b: Backend, changes: dict, by: str, *, name: str | None = None, enabl
     db.execute(f"UPDATE backends SET {', '.join(sets)} WHERE id=?", (*args, b.id))
     if changed:
         b.platform.close(b)   # reconnect with the new settings
+        health.forget(b)
     return changed
 
 
@@ -307,6 +308,7 @@ def delete(b: Backend) -> None:
                          "remove it there first")
     db.execute("DELETE FROM backends WHERE id=?", (b.id,))
     b.platform.close(b)
+    health.forget(b)
 
 
 def import_env(by: str) -> list[str]:
