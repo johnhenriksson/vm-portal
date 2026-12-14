@@ -10,7 +10,9 @@ settings. Differences from vSphere worth knowing:
   * Proxmox's own certificates are signed by the cluster's CA, which nothing else trusts.
     Rather than turning verification off, the admin pins the certificate's SHA-256
     fingerprint (the node > System > Certificates). OpenTofu and Packer get that exact
-    certificate as their only trusted one (SSL_CERT_FILE).
+    certificate as their only trusted one (SSL_CERT_FILE). They also check that it names the
+    address they connect to, which the pin doesn't: the portal checks that too, and says so
+    before they run (a node whose IP changed keeps a certificate for the old one).
   * cloud-init data travels on a small seed ISO (NoCloud, label CIDATA) that the portal
     builds, uploads to the ISO storage through the API and attaches to the new VM. Proxmox's
     own "snippets" would need SSH to every node. Once the VM has booted, the seed is
@@ -23,6 +25,7 @@ import asyncio
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -40,6 +43,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 import yaml
+from cryptography import x509
 
 from ..config import get_bootstrap, get_settings
 from .base import CREATED_BY, Autostart, ConsoleTicket, VMInfo
@@ -139,6 +143,54 @@ def _presented_pem(host: str, port: int) -> str | None:
         return ssl.get_server_certificate((host, port), timeout=TIMEOUT)
     except (OSError, ssl.SSLError):
         return None
+
+
+def certificate_names(pem: str) -> list[str]:
+    """The addresses and DNS names a certificate is valid for (its subjectAltName)."""
+    cert = x509.load_pem_x509_certificate(pem.encode())
+    try:
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return []
+    return [*(str(ip) for ip in san.get_values_for_type(x509.IPAddress)), *san.get_values_for_type(x509.DNSName)]
+
+
+def covers(names: list[str], host: str) -> bool:
+    """Whether a certificate with these names is valid for host, as Go's TLS (Packer's and
+    OpenTofu's) checks it: only the subjectAltName counts, a wildcard stands for one label."""
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip = None
+    for name in names:
+        if ip is not None:
+            try:
+                if ipaddress.ip_address(name) == ip:
+                    return True
+            except ValueError:
+                pass
+            continue
+        name, h = name.lower().rstrip("."), host.lower().rstrip(".")
+        if name == h:
+            return True
+        if name.startswith("*.") and "." in h and h.split(".", 1)[1] == name[2:]:
+            return True
+    return False
+
+
+def address_problem(pem: str, host: str) -> str | None:
+    """Why Packer and OpenTofu will refuse a pinned certificate that the portal accepts: the
+    portal checks only the pin, they also check that it names the address they connect to.
+    Typical after a node's IP changed: Proxmox made the certificate for the old one."""
+    names = certificate_names(pem)
+    if covers(names, host):
+        return None
+    valid = ", ".join(names) if names else "no address or name at all"
+    return (f"The certificate of {host} is valid for {valid}, not for {host}. The portal trusts it (the "
+            f"fingerprint matches), but Packer and OpenTofu also check the address, so image builds and new VMs "
+            f"on this backend fail. If the node's address changed: correct it in /etc/hosts on the node, run "
+            f"pvecm updatecerts --force and systemctl restart pveproxy there, then save the new fingerprint "
+            f"here. Or connect to a name the certificate has.")
 
 
 def _path(*parts: str | int) -> str:
@@ -526,8 +578,14 @@ def inventory(server: str, token_id: str, token_secret: str, fingerprint: str, f
         privileges = sorted({p for on_path in perms.values() for p, on in on_path.items() if on is not None})
     except (ApiError, AttributeError):
         privileges = None       # unknown
+    certificate_problem = None
+    if fingerprint:     # without a pin the system's CA check (hostname included) already passed above
+        host, port = _host_port(server)
+        pem = _presented_pem(host, port)
+        certificate_problem = address_problem(pem, host) if pem else None
     result = {"about": f"Proxmox VE {version.get('version', '?')}", "nodes": nodes, "pools": pools,
-              "privileges": privileges, "missing_privileges": missing_privileges(privileges)}
+              "privileges": privileges, "missing_privileges": missing_privileges(privileges),
+              "certificate_problem": certificate_problem}
     if len(_inv_cache) > 20:
         _inv_cache.clear()
     _inv_cache[key] = (time.monotonic(), result)
@@ -816,6 +874,9 @@ def ca_file(b) -> Path | None:
         raise RuntimeError(f"Couldn't read the certificate of {host}")
     if not hmac.compare_digest(fingerprint_of(ssl.PEM_cert_to_DER_cert(pem)), c.proxmox_fingerprint):
         raise RuntimeError(f"The certificate of {host} doesn't match the saved fingerprint")
+    problem = address_problem(pem, host)
+    if problem:
+        raise RuntimeError(problem)
     d = get_bootstrap().data_dir / "backends"
     d.mkdir(mode=0o700, exist_ok=True)
     path = d / f"{b.id}-ca.pem"

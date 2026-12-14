@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ status }} · VM Portal{% endblock %}
+{% block title %}{{ status }} · vm-portal{% endblock %}
 {% block content %}
 <div class="empty-state">
   <h2>{{ {403: "Not allowed", 404: "Not found", 409: "Busy", 429: "Slow down"}.get(status, "Something went wrong") }}</h2>

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import os_icon %}
-{% block title %}Create VM · VM Portal{% endblock %}
+{% block title %}Create VM · vm-portal{% endblock %}
 
 {% macro slider(name, label, stops, current, fmt, unit_label) -%}
 {% set stops = (stops + [current | int]) | unique | sort %}

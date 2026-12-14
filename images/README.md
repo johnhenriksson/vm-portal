@@ -51,11 +51,21 @@ parameters:                            # extra Packer variables admins can set
     label: Keyboard layout
     default: us
     pattern: "^[a-z]{2,3}$"            # required; values must match it entirely
+  - name: driver_iso                   # an ISO on the build's backend, e.g. drivers
+    label: Driver ISO
+    type: iso                          # chosen per backend, like the installer ISO
+    match: "virtio-win*.iso"           # preselects the newest match; no default
 ```
 
 Parameters become `PKR_VAR_<name>`. Every value is checked against its anchored
 `pattern` before a build, so a parameter can't smuggle extra lines into a
 generated file. Still quote values when templating them (e.g. `jsonencode()`).
+
+A `type: iso` parameter names a file on the backend the build runs on, and each
+backend has its own paths (`local:iso/…` on Proxmox VE, `[datastore] path/…` on
+vSphere). So it gets no default and the admin picks it per backend from that
+backend's ISO files, like the installer. Its `pattern` is optional. Before Packer
+starts, the build log warns about an ISO the backend doesn't list.
 
 ## One definition, every backend type
 
