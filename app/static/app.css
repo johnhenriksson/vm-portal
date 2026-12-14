@@ -284,6 +284,9 @@ details.menu[open] > summary::after { transform: translateY(2px) rotate(-135deg)
 .power.poweredOn::before { background: var(--on); }
 .power.poweredOff::before { background: var(--border-strong); }
 .power.missing::before, .power.unknown::before { background: var(--amber); }
+.power.offline::before { background: var(--faint); }
+/* A VM whose backend can't be reached: shown from the portal's records, greyed. */
+tr.offline > td:not(.right) { opacity: .55; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* ---- panels & alerts --------------------------------------------------- */

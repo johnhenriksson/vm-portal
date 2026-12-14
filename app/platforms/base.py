@@ -105,6 +105,10 @@ class Platform(Protocol):
     LOCATION_LABEL: str                     # what locations() are called, e.g. "Node"; "" if it has none
 
     # --- the platform's API ------------------------------------------------------------
+    def address(self, b) -> tuple[str, int]:
+        """The host and port the backend's API listens on (health.py checks it's reachable)."""
+        ...
+
     def close(self, b=None) -> None:
         """Drop one backend's connection and caches (every backend's without b)."""
 
