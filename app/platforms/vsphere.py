@@ -9,6 +9,7 @@ blocking: call them with asyncio.to_thread.
 import hashlib
 import logging
 import re
+import socket
 import ssl
 import threading
 import time
@@ -55,6 +56,7 @@ PROPS = [
     "guest.toolsRunningStatus",
 ]
 CACHE_SECONDS = 5
+CONNECT_TIMEOUT = 5     # a vCenter that doesn't answer fails this fast
 DISK_SECONDS = 300      # a template's disk size: templates are rarely changed in place
 
 
@@ -91,8 +93,16 @@ def _connect(b):
     if not b.configured:
         raise RuntimeError(f"{b.name} is not configured yet (Settings → Backends)")
     c = b.cfg
+    host, port = address(b)
+    # A quick look first: pyVmomi waits its full timeout for a host that doesn't answer.
+    socket.create_connection((host, port), timeout=CONNECT_TIMEOUT).close()
     st.si = _smart_connect(c.vsphere_server, c.vsphere_user, c.vsphere_password, c.vsphere_insecure)
     return st.si
+
+
+def address(b) -> tuple[str, int]:
+    host, _, port = b.cfg.vsphere_server.partition(":")
+    return host, int(port or 443)
 
 
 def _smart_connect(server: str, user: str, password: str, insecure: bool):

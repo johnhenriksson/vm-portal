@@ -68,6 +68,7 @@ PACKER_SOURCE = "proxmox-iso"
 LOCATION_LABEL = "Node"
 
 TIMEOUT = 15
+CONNECT_TIMEOUT = 5     # an unreachable host fails this fast; answers still get TIMEOUT
 MAX_RESPONSE = 32 * 1024 * 1024
 MAX_UPLOAD = 16 * 1024 * 1024        # a seed ISO is a few hundred KB
 
@@ -97,6 +98,10 @@ def fingerprint_of(der: bytes) -> str:
     return ":".join(h[i:i + 2] for i in range(0, 64, 2))
 
 
+def address(b) -> tuple[str, int]:
+    return _host_port(b.cfg.proxmox_server)
+
+
 def _host_port(server: str) -> tuple[str, int]:
     host, _, port = server.partition(":")
     return host, int(port or 8006)
@@ -112,9 +117,10 @@ def _open(c: Conn, timeout: float = TIMEOUT) -> http.client.HTTPSConnection:
         ctx.verify_mode = ssl.CERT_NONE          # the pin below replaces the CA check
     else:
         ctx = ssl.create_default_context()
-    conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
+    conn = http.client.HTTPSConnection(host, port, timeout=min(timeout, CONNECT_TIMEOUT), context=ctx)
     try:
         conn.connect()
+        conn.sock.settimeout(timeout)
         if c.fingerprint:
             seen = fingerprint_of(conn.sock.getpeercert(binary_form=True))
             if not hmac.compare_digest(seen, c.fingerprint):
