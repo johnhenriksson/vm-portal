@@ -2,6 +2,7 @@
 real TLS server with a self-signed certificate, so the pinning is really exercised)."""
 import asyncio
 import datetime
+import ipaddress
 import json
 import re
 import ssl
@@ -69,13 +70,20 @@ def api():
 
 
 class FakePve:
-    def __init__(self, tmp_path):
+    # Like Proxmox's own node certificate: localhost, the node's address and its names.
+    SAN = ("127.0.0.1", "::1", "pve1", "pve1.example")
+
+    def __init__(self, tmp_path, san=SAN):
         key = ec.generate_private_key(ec.SECP256R1())
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "pve1.example")])
         now = datetime.datetime.now(datetime.timezone.utc)
-        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
-                .not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+        alt = [x509.IPAddress(ipaddress.ip_address(n)) if n[0].isdigit() or ":" in n else x509.DNSName(n) for n in san]
+        builder = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                   .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                   .not_valid_after(now + datetime.timedelta(days=1)))
+        if alt:
+            builder = builder.add_extension(x509.SubjectAlternativeName(alt), critical=False)
+        cert = builder.sign(key, hashes.SHA256())
         (tmp_path / "pve.pem").write_bytes(
             key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                               serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
@@ -387,6 +395,52 @@ def test_tofu_and_packer_get_the_pinned_certificate(b, pve, data_dir):
                             "proxmox_fingerprint": ":".join(["AB"] * 32)}), b.id))
     with pytest.raises(RuntimeError, match="doesn't match"):
         proxmox.tf_env(backends.get(b.id))
+
+
+def test_certificate_names_and_addresses():
+    names = ["127.0.0.1", "::1", "192.168.254.111", "pve-1", "pve-1.lab.example", "*.pve.example"]
+    assert proxmox.covers(names, "192.168.254.111") and proxmox.covers(names, "[::1]")
+    assert not proxmox.covers(names, "10.128.128.76")
+    assert proxmox.covers(names, "PVE-1.lab.example.") and proxmox.covers(names, "node3.pve.example")
+    assert not proxmox.covers(names, "a.b.pve.example") and not proxmox.covers(names, "pve.example")
+    assert not proxmox.covers(["10.128.128.76"], "pve-1")      # an address in the cert is no name
+    assert not proxmox.covers([], "127.0.0.1")                  # CN only: Go refuses it
+
+
+@pytest.fixture
+def stale_pve(tmp_path):
+    """A node whose address changed after Proxmox made its certificate."""
+    fake = FakePve(tmp_path, san=("::1", "192.168.254.111", "pve1"))
+    proxmox.close()
+    yield fake
+    fake.server.shutdown()
+    fake.server.server_close()
+    proxmox.close()
+
+
+def test_a_certificate_for_another_address_stops_builds_and_vms_early(stale_pve, data_dir):
+    """The portal accepts the pin, Packer and OpenTofu would refuse the address: say so before
+    they run, with what to do, and on the backend's settings page."""
+    b = backends.get(backends.create("PVE-1", "proxmox", {
+        "proxmox_server": stale_pve.address, "proxmox_token_id": TOKEN_ID, "proxmox_token_secret": SECRET,
+        "proxmox_fingerprint": stale_pve.fingerprint, "proxmox_node": "pve1", "proxmox_storage": "local-lvm",
+        "proxmox_iso_storage": "local", "proxmox_bridge": "vmbr0"}, by="test"))
+    with pytest.raises(RuntimeError, match=r"valid for ::1, 192\.168\.254\.111, pve1, not for 127\.0\.0\.1.*"
+                                           r"pvecm updatecerts --force"):
+        proxmox.tf_env(b)
+    with pytest.raises(RuntimeError, match="not for 127.0.0.1"):
+        proxmox.packer_vars(b)
+    inv = proxmox.inventory(stale_pve.address, TOKEN_ID, SECRET, stale_pve.fingerprint, fresh=True)
+    assert "not for 127.0.0.1" in inv["certificate_problem"]
+    assert inv["nodes"]                                  # the portal itself still works
+    from app.routes_backends import proxmox_access
+    assert "pvecm updatecerts" in proxmox_access(inv, {"proxmox_node": "pve1"})[0]
+
+
+def test_a_certificate_with_the_address_passes(pve):
+    inv = proxmox.inventory(**{k: getattr(pve.conn(), k) for k in ("server", "token_id", "token_secret", "fingerprint")},
+                            fresh=True)
+    assert inv["certificate_problem"] is None
 
 
 def test_import_checks_the_vm(b):
