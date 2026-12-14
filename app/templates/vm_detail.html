@@ -95,7 +95,7 @@
     <div class="card-head">Overview</div>
     <div class="card-body">
       <dl class="props">
-        <dt>Power</dt><dd>{% if info %}{{ power(info.power_state) }}{% else %}<span class="error">Not found in {{ backend.platform.API if backend else 'its backend' }}</span>{% endif %}</dd>
+        <dt>Power</dt><dd>{% if info %}{{ power(info.power_state) }}{% elif backend_offline %}{{ power("offline") }} <span class="muted">{{ backend.name }} can't be reached</span>{% else %}<span class="error">Not found in {{ backend.platform.API if backend else 'its backend' }}</span>{% endif %}</dd>
         <dt>Backend</dt><dd>{% if backend %}{{ backend.name }} <span class="muted">({{ backend.platform.LABEL }})</span>{% else %}<span class="error">No longer in this portal</span>{% endif %}</dd>
         {% if info and info.host %}<dt>{{ (backend.platform.LOCATION_LABEL if backend) or "Host" }}</dt><dd>{{ info.host }}</dd>{% endif %}
         <dt>IP address</dt><dd>{% if ip %}<span class="mono">{{ ip }}</span> <span class="muted">({{ "static" if vm.ip_mode == "static" else "DHCP" }})</span>{% else %}–{% endif %}</dd>

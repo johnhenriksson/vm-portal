@@ -9,7 +9,7 @@
     <thead><tr><th>Name</th><th class="wide-only">Status</th><th>Power</th><th>IP address</th><th class="wide-only">Size</th><th></th></tr></thead>
     <tbody>
     {% for vm in vms %}
-      <tr>
+      <tr{% if vm.offline %} class="offline" title="{{ vm.backend }} can't be reached: shown from the portal's records"{% endif %}>
         <td><div class="name-cell">{{ os_icon(links.distro(vm.image_id, vm.template)) }}
           <div><a class="title" href="/vms/{{ vm.name }}">{{ vm.name }}</a>
                <span class="meta">{{ link(links.template(vm.template, vm.image_id), vm.template) }}{% if backend_count > 1 %} · {{ vm.backend }}{% endif %}{% if vm.owner %} · {{ vm.owner }}{% endif %}</span></div></div></td>
@@ -24,7 +24,7 @@
             <summary>More</summary>
             <div class="menu-list">
               <a href="/vms/{{ vm.name }}">View details</a>
-              {% if vm.live_ip %}<a href="#" data-copy="ssh {{ (vm.vm_user or settings.vm_user) }}@{{ vm.live_ip }}">Copy SSH command</a>{% endif %}
+              {% if vm.live_ip and not vm.offline %}<a href="#" data-copy="ssh {{ (vm.vm_user or settings.vm_user) }}@{{ vm.live_ip }}">Copy SSH command</a>{% endif %}
               <hr>
               <a href="/vms/{{ vm.name }}#destroy" class="danger">Destroy</a>
             </div>

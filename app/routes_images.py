@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 
-from . import backends, db, feedback, images, packer
+from . import backends, db, feedback, health, images, packer
 from .auth import client_ip, require_admin
 
 log = logging.getLogger(__name__)
@@ -210,11 +210,13 @@ async def image_isos(request: Request, image_id: str, backend: str = ""):
     b = _backend_or_404(backend)
     cfg = images.config(img) if img.usable else None
     value = images.iso_for(cfg, b) if cfg else ""
-    isos, error = None, None
-    try:
-        isos = await asyncio.wait_for(asyncio.to_thread(b.platform.list_isos, b), timeout=90)
-    except Exception as e:  # noqa: BLE001 - shown next to a plain text field
-        error = getattr(e, "msg", None) or str(e)
+    isos, error = None, health.blocked(b)
+    if error is None:
+        try:
+            isos = await asyncio.wait_for(asyncio.to_thread(b.platform.list_isos, b), timeout=90)
+            health.succeeded(b)
+        except Exception as e:  # noqa: BLE001 - shown next to a plain text field
+            error = (health.failed(b, e) and health.blocked(b)) or getattr(e, "msg", None) or str(e)
     if isos and not value and img.usable and img.manifest.iso.match:
         value = next((i for i in isos if fnmatch.fnmatch(b.platform.iso_name(i), img.manifest.iso.match)), "")
     return render(request, "_iso_picker.html", isos=isos, value=value, error_text=error, backend=b,
