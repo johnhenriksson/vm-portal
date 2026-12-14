@@ -134,11 +134,19 @@ class Manifest(_Strict):
             raise ValueError("parameter names must be unique")
         if self.login_user_parameter and self.login_user_parameter not in names:
             raise ValueError(f"login_user_parameter {self.login_user_parameter!r} is not a parameter")
-        if self.login_user and not LINUX_USER_RE.match(self.login_user):
-            raise ValueError("login_user is not a valid user name")
         from .guests import DRIVERS
         if self.guest not in DRIVERS:
             raise ValueError(f"unknown guest driver {self.guest!r} (known: {', '.join(sorted(DRIVERS))})")
+        driver = DRIVERS[self.guest]
+        if (self.os.family == "windows") != (self.guest == "cloudbase-init"):
+            raise ValueError("Windows images use the cloudbase-init guest driver, and only they do")
+        if driver.platforms is not None and (extra := set(self.platforms) - set(driver.platforms)):
+            raise ValueError(f"the {self.guest} guest driver doesn't work on {', '.join(sorted(extra))} yet")
+        if driver.login_user:
+            if (self.login_user or driver.login_user) != driver.login_user or self.login_user_parameter:
+                raise ValueError(f"VMs from {self.guest} images log in as {driver.login_user}")
+        elif self.login_user and not LINUX_USER_RE.match(self.login_user):
+            raise ValueError("login_user is not a valid user name")
         return self
 
 
@@ -321,6 +329,9 @@ def login_user(img: ImageDef | None, cfg: ImageConfig | None = None) -> str:
     """The user VMs from this image log in as (gets the SSH keys / console password)."""
     if img and img.usable:
         m = img.manifest
+        from .guests import DRIVERS
+        if DRIVERS[m.guest].login_user:
+            return DRIVERS[m.guest].login_user
         if m.login_user_parameter:
             return (cfg or config(img)).params.get(m.login_user_parameter) or get_settings().vm_user
         if m.login_user:

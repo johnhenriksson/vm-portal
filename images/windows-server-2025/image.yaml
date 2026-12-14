@@ -1,0 +1,74 @@
+# Image definition manifest: how vm-portal builds and uses this image.
+# See images/README.md for the contract between the portal and definitions, and
+# docs/windows.md for licensing.
+name: Windows Server 2025
+description: >-
+  Windows Server 2025 with Desktop Experience, Cloudbase-Init, OpenSSH Server and
+  the QEMU guest agent. Bring your own media and licence: the Windows ISO (the
+  180-day evaluation from Microsoft's Evaluation Center, or volume media) and
+  the virtio-win ISO go on the Proxmox ISO storage. VMs get an Administrator
+  password and SSH keys; Remote Desktop (with NLA) and SSH are open, WinRM is off.
+  C: grows to the VM's disk on boot. Proxmox VE only for now.
+os:
+  family: windows
+  distro: windows
+  version: "2025"
+guest: cloudbase-init
+features: []
+template_prefix: windows-server-2025
+platforms: [proxmox]
+login_user: Administrator
+build:
+  cpus: 2
+  memory_mb: 4096
+  disk_mb: 40960
+iso:
+  hint: Windows Server 2025 ISO (evaluation or volume licence, x64)
+  match: "*SERVER*2025*.iso"
+parameters:
+  - name: virtio_iso
+    label: virtio-win ISO
+    help: >-
+      The virtio-win ISO on the backend's ISO storage (disk and network drivers,
+      guest agent), from the virtio-win project's releases.
+    type: iso
+    match: "virtio-win*.iso"
+    pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}:iso/[A-Za-z0-9][A-Za-z0-9_.+-]{0,150}\\.iso$"
+  - name: image_index
+    label: Edition (image index)
+    help: >-
+      The image in the ISO's install.wim. Evaluation ISO: 2 = Standard, 4 = Datacenter
+      (with Desktop Experience); 1 and 3 are Server Core, which this build doesn't support.
+    default: "2"
+    pattern: "^[1-9]$"
+  - name: product_key
+    label: Product key (volume media only)
+    help: >-
+      Empty for the evaluation ISO. For volume media, Microsoft's published KMS client
+      key (GVLK) for the edition; activate MAK or retail keys in the VM, not here.
+    default: ""
+    pattern: "^([A-Z0-9]{5}(-[A-Z0-9]{5}){4})?$"
+  - name: secure_boot
+    label: Secure Boot
+    help: UEFI Secure Boot with Microsoft's keys, in the template and its VMs.
+    default: "true"
+    pattern: "^(true|false)$"
+  - name: ui_language
+    label: Language
+    help: A language the ISO has, e.g. en-US.
+    default: en-US
+    pattern: "^[a-z]{2,3}-[A-Z]{2}$"
+  - name: input_locale
+    label: Keyboard
+    help: e.g. en-US, sv-SE, de-DE.
+    default: en-US
+    pattern: "^[a-z]{2,3}-[A-Z]{2}$"
+  - name: user_locale
+    label: Formats (locale)
+    default: en-US
+    pattern: "^[a-z]{2,3}-[A-Z]{2}$"
+  - name: timezone
+    label: Time zone
+    help: A Windows time zone id (tzutil /l), e.g. W. Europe Standard Time.
+    default: UTC
+    pattern: "^[A-Za-z0-9 .()+-]{1,64}$"

@@ -649,11 +649,16 @@ def seed_files(metadata: str, userdata: str) -> dict[str, str]:
     return files
 
 
-def clean_user_data() -> str:
-    """What the seed keeps after the first boot. cloud-init has already applied the real
-    user-data (and keeps its own copy, readable by root only); with the same instance id it
-    doesn't run it again."""
-    return "#cloud-config\n{}\n"
+def clean_user_data(guest: str | None = None) -> str:
+    """What the seed keeps after the first boot (the guest driver's choice)."""
+    from .. import guests
+    return guests.get(guest).clean_userdata()
+
+
+def new_mac() -> str:
+    """A MAC for a new VM, in Proxmox VE's own range (BC:24:11, as the GUI picks them): the
+    Windows guest's network config names its adapter by MAC, so it's set before the clone."""
+    return "BC:24:11:" + ":".join(f"{b:02X}" for b in secrets.token_bytes(3))
 
 
 def build_iso(files: dict[str, str], out: Path) -> None:
@@ -733,6 +738,8 @@ async def before_create(b, req, d: Path, log) -> dict:
     tmpl = await asyncio.to_thread(_find_template, b, req.template)
     tcfg = await asyncio.to_thread(_get, b, "nodes", tmpl["node"], "qemu", tmpl["vmid"], "config") or {}
     from .. import guests
+    # Rendered once, here: the tfvars keep this very metadata, so the clean seed made from it
+    # later has the same instance id (with another one the guest would set itself up again).
     data = guests.get(req.guest).tfvars(req)
     # On the node the VM goes on: a local ISO storage holds different files on each node.
     node = tf_placement(b, getattr(req, "location", None))["node"]
@@ -742,7 +749,31 @@ async def before_create(b, req, d: Path, log) -> dict:
     from .. import db
     db.execute("UPDATE vms SET seed_pending=1 WHERE name=? AND status='provisioning'", (req.name,))
     return {"template_vmid": int(tmpl["vmid"]), "template_node": str(tmpl["node"]), "seed_iso": volid,
-            "bios": "ovmf" if tcfg.get("bios") == "ovmf" else "seabios", "disk_gb": max(req.disk_gb, _disk_gb(tcfg))}
+            "bios": "ovmf" if tcfg.get("bios") == "ovmf" else "seabios", "disk_gb": max(req.disk_gb, _disk_gb(tcfg)),
+            **template_hardware(tcfg),
+            # The user-data is on the seed only (it holds the keys, and on Windows the
+            # Administrator password in plain text); the module doesn't use it.
+            "metadata": data["metadata"], "userdata": "",
+            **({"mac_address": req.mac.upper()} if getattr(req, "mac", None) else {})}
+
+
+OSTYPE_RE = re.compile(r"^(l26|l24|win11|win10|win8|win7|w2k8|wvista|wxp|w2k|w2k3|solaris|other)$")
+MACHINE_RE = re.compile(r"^(pc|q35)(-[a-z0-9.+-]{1,40})?$")     # q35, pc-q35-9.2+pve1, pc-i440fx-9.0
+
+
+def template_hardware(tcfg: dict) -> dict:
+    """What a clone keeps from its template that the module would otherwise set: the OS type
+    (Windows gets its Hyper-V enlightenments from it), the machine type (Windows templates
+    are q35; a clone switched to i440fx would see new hardware) and Secure Boot's keys."""
+    out: dict = {"os_type": "l26"}
+    if OSTYPE_RE.match(str(tcfg.get("ostype", ""))):
+        out["os_type"] = tcfg["ostype"]
+    machine = str(tcfg.get("machine", ""))
+    if machine and MACHINE_RE.match(machine):
+        out["machine"] = machine
+    if "pre-enrolled-keys=1" in str(tcfg.get("efidisk0", "")):
+        out["secure_boot"] = True
+    return out
 
 
 AGENT_WAIT = 600
@@ -759,15 +790,21 @@ def _agent_answers(b, row) -> bool:
 def clean_seed(b, name: str, vm_id: str | None, wait: int = AGENT_WAIT) -> bool:
     """Once the VM has booted (its guest agent answers), swap its seed ISO for a copy without
     the secrets. False if the VM didn't come up in time (the seed stays)."""
-    from .. import db, provision
+    from .. import db, guests, provision
     row = _find_vm(b, name, vm_id)
+    vm = db.active_vm(name)
+    driver = guests.of_vm(vm) if vm else guests.get(None)
     deadline = time.monotonic() + wait
-    while not _agent_answers(b, row):
+    # The agent answering is enough for cloud-init, which has read the seed by then. On
+    # Windows the agent is up long before Cloudbase-Init has run the user data, so wait for
+    # the file the user data writes last.
+    while not (_agent_answers(b, row) and
+               (driver.seed_used_path is None or _agent_read(b, row, driver.seed_used_path) is not None)):
         if time.monotonic() > deadline:
             return False
         time.sleep(5)
     tfvars = json.loads((provision.vm_dir(name) / "terraform.tfvars.json").read_text())
-    files = seed_files(tfvars.get("metadata", ""), clean_user_data())
+    files = seed_files(tfvars.get("metadata", ""), driver.clean_userdata())
     first, clean = seed_names(name)
     volid = _make_seed(b, provision.vm_dir(name), files, clean, row["node"])
     cfg = _get(b, "nodes", row["node"], "qemu", row["vmid"], "config") or {}
@@ -795,15 +832,11 @@ def _agent_read(b, row, path: str) -> str | None:
 
 def first_boot(b, name: str, vm_id: str | None):
     """cloud-init's outcome on the VM (firstboot.Result), or None while there is none yet."""
-    from .. import firstboot
+    from .. import db, guests
     row = _find_vm(b, name, vm_id)
-    text = _agent_read(b, row, firstboot.RESULT_PATH)
-    if text is None:
-        return None
-    r = firstboot.parse_result(text)
-    if not r.ok:
-        r.log = firstboot.log_excerpt(_agent_read(b, row, firstboot.OUTPUT_LOG) or "")
-    return r
+    vm = db.active_vm(name)
+    driver = guests.of_vm(vm) if vm else guests.get(None)
+    return driver.first_boot(lambda path: _agent_read(b, row, path))
 
 
 async def after_create(b, req, vm_id: str | None, log) -> None:

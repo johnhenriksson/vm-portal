@@ -61,6 +61,35 @@ variable "bios" {
   }
 }
 
+# From the template (the portal reads them from its config).
+variable "os_type" {
+  type        = string
+  default     = "l26"
+  description = "Proxmox VE OS type: l26 (Linux), win11 (Windows 11 and Server 2022/2025)"
+}
+
+variable "machine" {
+  type        = string
+  default     = ""
+  description = "Machine type, e.g. q35; empty for the provider's default"
+}
+
+variable "secure_boot" {
+  type        = bool
+  default     = false
+  description = "UEFI with the Microsoft keys enrolled (Secure Boot on)"
+}
+
+variable "mac_address" {
+  type        = string
+  default     = ""
+  description = "The NIC's MAC (Windows: the seed's network config names it); empty for a random one"
+  validation {
+    condition     = var.mac_address == "" || can(regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$", var.mac_address))
+    error_message = "mac_address looks like BC:24:11:AA:BB:CC."
+  }
+}
+
 variable "seed_iso" {
   type        = string
   description = "Volume id of the cloud-init seed ISO, e.g. local:iso/vm-portal-seed-web01.iso"

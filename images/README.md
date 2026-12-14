@@ -13,6 +13,7 @@ and start builds.
   | `ubuntu-26.04` | Ubuntu 26.04 + Docker | autoinstall (cloud-init) from a second CD | BIOS |
   | `debian-13` | Debian 13 + Docker | preseed over Packer's HTTP server | UEFI, NIC `eth0` |
   | `rocky-10` | Rocky Linux 10 | kickstart from a CD labelled `OEMDRV` | UEFI, NIC `eth0`, SELinux, firewalld; needs x86-64-v3 CPUs |
+  | `windows-server-2025` | Windows Server 2025 | `autounattend.xml` on a generated CD, virtio-win ISO for drivers | Proxmox VE only; UEFI + Secure Boot; Cloudbase-Init guest; bring your own ISO and licence |
 
   They double as starting points: Rocky is the one to copy for RHEL or
   AlmaLinux, Debian for other preseed distros.

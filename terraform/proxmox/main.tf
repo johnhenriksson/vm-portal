@@ -56,15 +56,20 @@ resource "proxmox_virtual_environment_vm" "this" {
     bridge  = var.bridge
     model   = "virtio"
     vlan_id = var.vlan != "" ? tonumber(var.vlan) : null
+
+    # Windows guests name their adapter by MAC in the seed's network config.
+    mac_address = var.mac_address != "" ? var.mac_address : null
   }
 
-  # The first-boot seed (cloud-init NoCloud, label CIDATA).
+  # The first-boot seed (NoCloud, label CIDATA: cloud-init, or Cloudbase-Init on Windows).
   cdrom {
     interface = "ide2"
     file_id   = var.seed_iso
   }
 
   scsi_hardware = "virtio-scsi-single"
+  # The template's machine type (Windows templates are q35); unset keeps the provider's default.
+  machine = var.machine != "" ? var.machine : null
 
   # The template's firmware: UEFI templates (Debian, Rocky) keep their EFI disk.
   bios = var.bios
@@ -73,12 +78,12 @@ resource "proxmox_virtual_environment_vm" "this" {
     content {
       datastore_id      = var.datastore
       type              = "4m"
-      pre_enrolled_keys = false
+      pre_enrolled_keys = var.secure_boot
     }
   }
 
   operating_system {
-    type = "l26"
+    type = var.os_type
   }
 
   agent {

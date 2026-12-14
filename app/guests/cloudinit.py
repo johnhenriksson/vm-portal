@@ -78,6 +78,13 @@ class CloudInit:
     label = "cloud-init (Linux)"
     supports_static_ip = True
     supports_console_password = True
+    supports_compose = True
+    needs_admin_password = False
+    needs_mac = False
+    max_name = 32
+    platforms = None                    # every platform
+    login_user = None                   # from the image definition
+    seed_used_path = None               # the guest agent answering is enough (see platforms/proxmox.py)
 
     def tfvars(self, req) -> dict[str, str]:
         return {"metadata": self.metadata(req), "userdata": self.userdata(req)}
@@ -169,3 +176,21 @@ class CloudInit:
         if runcmd:
             ud["runcmd"] = runcmd
         return "#cloud-config\n" + yaml.safe_dump(ud, sort_keys=False)
+
+    def clean_userdata(self) -> str:
+        """What the seed keeps after the first boot. cloud-init has already applied the real
+        user-data (and keeps its own copy, readable by root only); with the same instance id
+        it doesn't run it again."""
+        return "#cloud-config\n{}\n"
+
+    def first_boot(self, read):
+        """cloud-init's outcome (firstboot.Result), or None while there is none yet. read(path)
+        returns a file in the guest, or None."""
+        from .. import firstboot
+        text = read(firstboot.RESULT_PATH)
+        if text is None:
+            return None
+        r = firstboot.parse_result(text)
+        if not r.ok:
+            r.log = firstboot.log_excerpt(read(firstboot.OUTPUT_LOG) or "")
+        return r
