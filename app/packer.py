@@ -109,8 +109,8 @@ def packer_env(img: images.ImageDef, cfg: images.ImageConfig, template_name: str
         "PKR_VAR_ssh_authorized_keys": json.dumps([public_key()]),
         "PKR_VAR_http_ip": http_ip(b),
     }
-    for name, value in cfg.params.items():  # validated against the manifest's patterns
-        env[f"PKR_VAR_{name}"] = value
+    for p in img.manifest.parameters:     # validated against the manifest's patterns
+        env[f"PKR_VAR_{p.name}"] = images.param_value(cfg, p, b)
     return env
 
 
@@ -140,6 +140,9 @@ def preflight(img: images.ImageDef | None = None, cfg: images.ImageConfig | None
                 problems.append(f"{b.name} is disabled")
             elif not images.iso_for(cfg, b):
                 problems.append(f"Choose the installer ISO for {b.name} in the image's settings")
+            for p in img.manifest.parameters:
+                if p.type == "iso" and b.configured and not images.param_value(cfg, p, b):
+                    problems.append(f"Choose the {p.label} for {b.name} in the image's settings")
         elif not build_backends(img):
             problems.append("No enabled backend can build it (" + ", ".join(img.manifest.platforms) + ")")
     path, generated = key_source()
@@ -191,6 +194,23 @@ def COPY_IGNORE(directory: str, names: list[str]) -> set[str]:
     return set(_IGNORE(directory, names)) | {n for n in names if os.path.islink(os.path.join(directory, n))}
 
 
+def check_isos(img: images.ImageDef, cfg: images.ImageConfig, b, log) -> None:
+    """Say which ISO the build uses isn't among those the backend lists, before Packer
+    creates a VM and fails on it. Only a warning: a path typed in may be on a datastore or
+    storage the list doesn't cover."""
+    wanted = [("Installer ISO", images.iso_for(cfg, b))] + \
+        [(p.label, images.param_value(cfg, p, b)) for p in img.manifest.parameters if p.type == "iso"]
+    try:
+        present = set(b.platform.list_isos(b))
+    except Exception as e:  # noqa: BLE001 - only a check before the build
+        log.write(f"Couldn't list the ISO files on {b.name} ({e}); not checking them\n")
+        return
+    missing = [f"{label} {iso}" for label, iso in wanted if iso and iso not in present]
+    if missing:
+        log.write(f"!! Not found among the ISO files on {b.name}: " + "; ".join(missing)
+                  + ". If the build fails on it, choose another in the image's settings.\n")
+
+
 def start_build(img: images.ImageDef, b, user_id: int | None = None) -> int:
     """Build a new template of this image on one backend, then prune that backend's old ones."""
     s = get_settings()
@@ -205,6 +225,7 @@ def start_build(img: images.ImageDef, b, user_id: int | None = None) -> int:
             log.step(f"Copying image definition {img.id} -> {work}")
             shutil.copytree(img.path, work, ignore=COPY_IGNORE)
             try:
+                await asyncio.to_thread(check_isos, img, cfg, b, log)
                 env = await asyncio.to_thread(packer_env, img, cfg, name, b)  # resolves the backend's API
                 log.step(f"Building template {name} on {b.name}")
                 await log.run(["packer", "init", "."], cwd=work, env=env)
