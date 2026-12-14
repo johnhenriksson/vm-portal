@@ -78,6 +78,15 @@ def validate_password(password: str, username: str = "") -> str:
 
 # --- queries ----------------------------------------------------------------
 
+THEMES = ("auto", "light", "dark")
+
+
+def set_theme(user_id: int, theme: str) -> None:
+    if theme not in THEMES:
+        raise ValueError("Choose auto, light or dark")
+    db.execute("UPDATE users SET theme=? WHERE id=?", (theme, user_id))
+
+
 def get(user_id: int) -> dict | None:
     return db.one("SELECT * FROM users WHERE id=?", (user_id,))
 

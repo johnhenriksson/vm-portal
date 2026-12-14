@@ -70,14 +70,15 @@ from your own backup storage.
    named volume (`portal-backups`), which sits on the same disk as the portal's
    data. For real protection use another disk or a network share:
 
-   ```yaml
-   volumes:
-     - portal-data:/data
-     - /mnt/nas/vm-portal:/backups        # owned by uid 1000, mode 0700
-   ```
+    ```yaml
+    volumes:
+      - portal-data:/data
+      - /mnt/nas/vm-portal:/backups        # owned by uid 1000, mode 0700
+    ```
 
-   The portal refuses a backup folder inside its own data volume. Use
-   `BACKUP_DIR` to change the path.
+    The portal refuses a backup folder inside its own data volume. Use
+    `BACKUP_DIR` to change the path.
+
 2. In **Settings → Backup**, turn on **Make scheduled backups**, choose how
    often and how many to keep, paste the public key(s) and save.
 3. Click **Back up now** once and check the job log under **Jobs**.

@@ -9,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backends, crypto, datalock, db, feedback, firstboot, guests, images, ipam, jobs, power, provision, users
+from . import backends, crypto, datalock, db, feedback, firstboot, guests, health, images, ipam, jobs, power, provision, users
 from .auth import (SESSION_MAX_AGE, LoginRequired, client_ip, csrf_field, csrf_protect, current_user,
                    end_session, require_admin, require_user, start_session)
 from .config import APP_DIR, PublicSettings, get_bootstrap, get_settings
@@ -32,7 +32,9 @@ async def lifespan(app: FastAPI):
         images.migrate_legacy()
         schedule.start()
         firstboot.ensure_watching()
+        probe = asyncio.create_task(health.probe_loop())
         yield
+        probe.cancel()
         await schedule.stop()
         await power.stop()
         await firstboot.stop()
@@ -132,14 +134,22 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
 
 async def on_backend(b, fn, *args, **kwargs):
     """Call a blocking platform function on a backend; return (result, error message).
-    (None, None) when the backend isn't set up: pages say so instead."""
+    (None, None) when the backend isn't set up: pages say so instead. A backend that's
+    unreachable isn't called at all for a while (health.py): the page shows that at once."""
     if b is None or not b.configured:
         return None, None
+    if why := health.blocked(b):
+        return None, why
     try:
-        return await asyncio.to_thread(fn, b, *args, **kwargs), None
+        result = await asyncio.to_thread(fn, b, *args, **kwargs)
     except Exception as e:  # noqa: BLE001 - shown to the user as a banner
+        if health.failed(b, e):
+            log.warning("%s call on backend %s failed: %s", getattr(fn, "__name__", "platform"), b.name, e)
+            return None, health.blocked(b) or f"{b.name}: {e}"
         log.exception("%s call on backend %s failed", getattr(fn, "__name__", "platform"), b.name)
         return None, f"{b.name}: {e}"
+    health.succeeded(b)
+    return result, None
 
 
 async def all_templates() -> tuple[list, list[str]]:
@@ -240,11 +250,14 @@ async def vm_rows(user: dict) -> tuple[list[dict], str | None]:
         b = backends.of_vm(vm)
         live, err = results.get(b.id, (None, None)) if b else (None, None)
         info = (live or {}).get(vm["name"])
+        offline = bool(err and b and health.offline(b))
         rows.append({
             **vm,
             "owner": owners.get(vm["owner_id"]),
             "backend": b.name if b else "(deleted backend)",
-            "power_state": info.power_state if info else ("unknown" if err or live is None else "missing"),
+            "power_state": info.power_state if info else
+            ("offline" if offline else "unknown" if err or live is None else "missing"),
+            "offline": offline,
             "live_ip": (info.ip if info else None) or usable_ipv4(vm["ip"]),
             "busy": jobs.is_locked(f"vm:{vm['name']}"),
             "power_pending": (pp.label if (pp := power.running(vm["id"])) else None),
@@ -327,10 +340,12 @@ def creatable(user: dict) -> list:
 
 
 def chosen_backend(user: dict, backend_id) -> backends.Backend | None:
-    """The backend asked for, if this user may create VMs on it; else the first one they may."""
+    """The backend asked for, if this user may create VMs on it; else the first one they may,
+    preferring one that isn't offline."""
     choices = creatable(user)
-    return next((b for b in choices if str(b.id) == str(backend_id)), None) if backend_id not in (None, "") \
-        else (choices[0] if choices else None)
+    if backend_id not in (None, ""):
+        return next((b for b in choices if str(b.id) == str(backend_id)), None)
+    return next((b for b in choices if not health.offline(b)), choices[0] if choices else None)
 
 
 @app.get("/vms/new")
@@ -340,7 +355,8 @@ async def vm_new(request: Request, user: dict = Depends(require_user), backend: 
         raise HTTPException(404, "No such backend")
     tmpls, err = await on_backend(b, b.platform.templates) if b else (None, None)
     return render(request, "vm_new.html", choices=image_choices(tmpls or []), form=_new_vm_form(tmpls or [], b),
-                  error=err, backend=b, backend_choices=creatable(user), locations=await locations_of(b))
+                  error=err, backend=b, backend_choices=creatable(user), locations=await locations_of(b),
+                  offline_ids={x.id for x in creatable(user) if health.offline(x)})
 
 
 async def locations_of(b) -> list[str]:
@@ -505,7 +521,7 @@ async def vm_page(request: Request, vm: dict, user: dict, status_code: int = 200
     autostart, autostart_err = (await on_backend(b, b.platform.autostart, name, provision.vm_moid(name))
                                 if info and vm["status"] == "ready" else (None, None))
     return render(request, "vm_detail.html", status_code=status_code, vm=vm, info=info, jobs=vm_jobs,
-                  error=error or err, backend=b, resize_form=resize_form, **_power_view(vm, info),
+                  error=error or err, backend=b, backend_offline=bool(b and health.offline(b)), resize_form=resize_form, **_power_view(vm, info),
                   firstboot=firstboot.detail(vm),
                   autostart=autostart, autostart_error=autostart_err,
                   owner=owner["username"] if owner else None, busy=jobs.is_locked(f"vm:{name}"),

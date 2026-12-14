@@ -29,7 +29,7 @@
 <form method="get" action="/vms/new" class="row backend-picker" data-autosubmit>
   <label class="field field-narrow"><span class="label">Backend</span>
     <select name="backend" aria-label="Backend the VM goes on">
-      {% for b in backend_choices %}<option value="{{ b.id }}" {% if backend and b.id == backend.id %}selected{% endif %}>{{ b.name }} ({{ b.platform.LABEL }})</option>{% endfor %}
+      {% for b in backend_choices %}<option value="{{ b.id }}" {% if backend and b.id == backend.id %}selected{% elif b.id in offline_ids %}disabled{% endif %}>{{ b.name }} ({{ b.platform.LABEL }}){% if b.id in offline_ids %}: unreachable{% endif %}</option>{% endfor %}
     </select></label>
   <button type="submit" class="btn-outline" data-autosubmit-button>Switch</button>
   <span class="hint">Images, sizes and IPs below are for the backend you choose.</span>
