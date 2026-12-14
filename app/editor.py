@@ -203,9 +203,13 @@ def validation_env(img: images.ImageDef) -> dict[str, str]:
     for kind in img.manifest.platforms:
         b = SimpleNamespace(id=0, name="validate", type=kind, platform=PLATFORMS[kind], key="0:validate",
                             cfg=BackendFields(**VALIDATE_BACKENDS[kind]), configured=True)
-        iso = cfg.iso_url or ("[datastore] iso/not-chosen-yet.iso" if kind == "vsphere" else "local:iso/not-chosen-yet.iso")
-        env.update(packer.packer_env(img, cfg.model_copy(update={"isos": {"0": iso}}),
-                                     f"{img.manifest.template_prefix}-validate", b))
+        standin = "[datastore] iso/not-chosen-yet.iso" if kind == "vsphere" else "local:iso/not-chosen-yet.iso"
+        # ISO parameters are chosen per backend too; one with no value gets the stand-in
+        param_isos = {p.name: {"0": images.param_value(cfg, p, b) or standin}
+                      for p in img.manifest.parameters if p.type == "iso"}
+        env.update(packer.packer_env(
+            img, cfg.model_copy(update={"isos": {"0": cfg.iso_url or standin}, "param_isos": param_isos}),
+            f"{img.manifest.template_prefix}-validate", b))
     return env
 
 

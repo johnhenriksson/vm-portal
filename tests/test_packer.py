@@ -72,3 +72,10 @@ def test_validation_covers_every_platform_without_contacting_one(data_dir):
     assert env["PKR_VAR_vsphere_server"] == "192.0.2.1" and env["PKR_VAR_proxmox_url"].startswith("https://192.0.2.1")
     assert env["PKR_VAR_iso_url"] and "SSL_CERT_FILE" not in env      # no certificate fetched from anywhere
     assert "vc-secret" not in str(env)                                  # nor the real backend's secret
+
+
+def test_validation_gives_an_unchosen_iso_parameter_a_stand_in(data_dir):
+    from app import editor, images
+    env = editor.validation_env(images.get("windows-server-2025"))     # virtio_iso: type iso, no default
+    assert env["PKR_VAR_virtio_iso"] == "local:iso/not-chosen-yet.iso"
+    assert env["PKR_VAR_iso_url"] == "local:iso/not-chosen-yet.iso"
