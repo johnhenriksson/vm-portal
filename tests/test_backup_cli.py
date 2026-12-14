@@ -29,6 +29,7 @@ def test_keygen_writes_a_private_file_and_never_overwrites(tmp_path, capsys):
 
 def test_create_verify_restore_undo(tmp_path, passfile, capsys):
     users.create("boss", "correct horse battery", "admin")
+    users.set_theme(users.by_name("boss")["id"], "dark")
     make_vm()
     out = str(tmp_path / "b.vmpbak")
     assert main(["create", "--out", out, "--passphrase-file", passfile]) == 0
@@ -38,6 +39,7 @@ def test_create_verify_restore_undo(tmp_path, passfile, capsys):
     users.create("carol", "correct horse battery", "user")
     assert main(["restore", out, "--passphrase-file", passfile, "--yes"]) == 0
     assert users.by_name("carol") is None and db.active_vm("web-01")
+    assert users.by_name("boss")["theme"] == "dark"
     assert main(["undo-restore", "--yes"]) == 0
     assert users.by_name("carol") is not None
 

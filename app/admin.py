@@ -153,6 +153,16 @@ async def account(request: Request, user: dict = Depends(require_user)):
     return render(request, "account.html")
 
 
+@router.post("/account/theme")
+async def change_theme(request: Request, user: dict = Depends(require_user), theme: str = Form("")):
+    try:
+        users.set_theme(user["id"], theme)
+    except ValueError as e:
+        return render(request, "account.html", status_code=400, error=str(e))
+    request.state.user = users.get(user["id"])     # this page already in the new theme
+    return render(request, "account.html", notice="Theme saved.")
+
+
 @router.post("/account/password")
 async def change_password(request: Request, user: dict = Depends(require_user), current: str = Form(""),
                           password: str = Form(""), confirm: str = Form("")):

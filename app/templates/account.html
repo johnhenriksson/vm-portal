@@ -7,6 +7,29 @@
 </div></div>
 
 <div class="card" style="max-width:32rem">
+  <div class="card-head">Theme</div>
+  <div class="card-body">
+    <form method="post" action="/account/theme" class="theme-form">
+      {{ csrf_field(request) }}
+      {% set current = current_user.theme or "auto" %}
+      <fieldset class="theme-choices">
+        <legend>Theme</legend>
+        {% for value, title, hint in [("auto", "Match my device", "Light or dark, as your system is set."),
+                                      ("light", "Light", ""), ("dark", "Dark", "")] %}
+        <label class="theme-choice theme-{{ value }}">
+          <input type="radio" name="theme" value="{{ value }}" {% if value == current %}checked{% endif %}>
+          <span class="theme-swatch" aria-hidden="true"><span></span><span></span></span>
+          <span class="theme-choice-text"><span class="theme-choice-title">{{ title }}</span>
+            {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      <button type="submit">Save theme</button>
+    </form>
+  </div>
+</div>
+
+<div class="card" style="max-width:32rem;margin-top:1.5rem">
   <div class="card-head">Change password</div>
   <div class="card-body">
     <form method="post" action="/account/password">

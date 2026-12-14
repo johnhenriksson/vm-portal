@@ -105,6 +105,8 @@ MIGRATIONS = [
     ("vms", "firstboot_state", "TEXT"),
     ("vms", "firstboot_detail", "TEXT"),
     ("vms", "firstboot_since", "TEXT"),
+    # The user's colour theme: auto (follows the device), light or dark.
+    ("users", "theme", "TEXT NOT NULL DEFAULT 'auto'"),
 ]
 
 # Settings that were global before backends existed, and become the first backend.

@@ -249,6 +249,7 @@ class UserRow(_Row):
     session_version: int = Field(ge=0)
     created_at: str
     last_login_at: str | None = None
+    theme: Literal["auto", "light", "dark"] = "auto"     # not in backups made before it existed
 
     @field_validator("username")
     @classmethod
