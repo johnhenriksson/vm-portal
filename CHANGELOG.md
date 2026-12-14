@@ -7,6 +7,65 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Windows Server on Proxmox VE, a dark theme, and a portal that stays quick when a
+backend is down.
+
+### Upgrading from 0.1.0
+
+Nothing to do: pull the new image and restart. The database gets one new column
+on first start. Backups from 0.1.0 restore into 0.2.0; backups from 0.2.0 don't
+restore into 0.1.0.
+
+### Platforms
+
+- Windows Server 2025 on Proxmox VE: a new image definition and a `cloudbase-init`
+  guest driver. VMs get an Administrator password (asked for at creation, never
+  stored), your SSH keys, Remote Desktop and SSH, and a static IP or DHCP. You
+  bring the Windows and virtio-win ISOs and the licences; vm-portal ships no
+  Microsoft software or keys. See [docs/windows.md](docs/windows.md). Tested on a
+  single Proxmox VE node; static IPs on Windows
+  haven't been tried on real hardware yet. Not available on vSphere yet.
+- Proxmox VE: the backend page says when the pinned certificate doesn't name the
+  address the portal uses. Packer and OpenTofu refuse such a certificate, so builds
+  and VM jobs failed with a TLS error; the page now says so before they run, and
+  how to fix it on the node.
+- Proxmox VE: VMs cloned from a template keep its OS type, machine type and Secure
+  Boot setting instead of getting Linux values. Existing VMs aren't changed.
+
+### For users
+
+- Light, dark or automatic (follows your device) theme, chosen on the Account page
+  and saved per user.
+- A backend that can't be reached no longer slows every page. Its VMs show as
+  offline, greyed out; the portal retries it in the background, waiting longer
+  between tries (30 seconds up to 5 minutes), and the create form prefers
+  backends that are up.
+
+### For admins
+
+- Image parameters can be ISO files (`type: iso`, with a `match` pattern), picked
+  per backend from the backend's ISO storage like the installer ISO. The Windows
+  image uses one for the virtio-win drivers. See `images/README.md`.
+- Builds stop early, with a clear message, when the backend is offline or an ISO
+  parameter has no value for it.
+- `packer validate` checks ISO parameters with a stand-in when none is chosen, as
+  it does for the installer ISO.
+- The app calls itself vm-portal everywhere, like the website.
+
+### Security
+
+- The Packer plugins in the image are now checked against their publishers'
+  signatures, not only a checksum, like Packer and OpenTofu themselves. The
+  vSphere plugin moved from HashiCorp to Broadcom; its signing key is pinned in
+  `build/keys/` with where it came from.
+- Updated Python dependencies, including pyvmomi.
+
+### Website
+
+- Code blocks inside numbered steps in the documentation render as code blocks.
+
 ## [0.1.0] - 2026-12-02
 
 The first release.
@@ -52,5 +111,6 @@ The first release.
   run.
 - One container, published to `ghcr.io` with a signed build provenance attestation.
 
-[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/johnhenriksson/vm-portal/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johnhenriksson/vm-portal/releases/tag/v0.1.0
