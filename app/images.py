@@ -58,12 +58,19 @@ class IsoSpec(_Strict):
 
 
 class Parameter(_Strict):
-    """An admin-settable Packer variable. Values are always validated against `pattern`."""
+    """An admin-settable Packer variable. Values are always validated against `pattern`.
+
+    type iso: an ISO file on the backend the build runs on (e.g. a driver ISO), chosen per
+    backend with the same picker as the installer ISO; `match` preselects one. No default
+    (paths differ per backend), and the pattern is optional (the picker lists real files).
+    """
     name: str
     label: str = Field(max_length=80)
     help: str = Field("", max_length=300)
+    type: Literal["text", "iso"] = "text"
     default: str = Field("", max_length=200)
-    pattern: str = Field(max_length=300)
+    pattern: str = Field("", max_length=300)
+    match: str = Field("", max_length=200)   # iso: glob used to preselect an ISO in the picker
 
     @field_validator("name")
     @classmethod
@@ -75,6 +82,8 @@ class Parameter(_Strict):
     @field_validator("pattern")
     @classmethod
     def _pattern(cls, v: str) -> str:
+        if not v:
+            return v
         if not (v.startswith("^") and v.endswith("$")):
             raise ValueError("patterns must be anchored with ^ and $")
         re.compile(v)
@@ -82,6 +91,12 @@ class Parameter(_Strict):
 
     @model_validator(mode="after")
     def _default_matches(self):
+        if self.type == "text" and not self.pattern:
+            raise ValueError(f"{self.name} needs a pattern")
+        if self.type == "iso" and self.default:
+            raise ValueError(f"{self.name} is an ISO: it has no default (each backend has its own files)")
+        if self.type == "text" and self.match:
+            raise ValueError(f"match is for ISO parameters only ({self.name})")
         if self.default and not re.fullmatch(self.pattern, self.default):
             raise ValueError(f"default {self.default!r} doesn't match the pattern of {self.name}")
         return self
@@ -208,6 +223,9 @@ class ImageConfig(_Strict):
     disk_mb: int = Field(25600, ge=10240, le=1048576)
     keep: int = Field(3, ge=1, le=20)
     params: dict[str, str] = {}
+    # ISO parameters, per backend: {parameter: {backend id: ISO}}. A value in params is from
+    # before (one for every backend) and is used where a backend has none of its own.
+    param_isos: dict[str, dict[str, str]] = Field({}, max_length=50)
 
     @field_validator("iso_url")
     @classmethod
@@ -226,6 +244,18 @@ class ImageConfig(_Strict):
             if iso.strip():
                 out[k] = iso.strip()
         return out
+
+    @field_validator("param_isos")
+    @classmethod
+    def _param_isos(cls, v: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+        return {name: cls._isos(per_backend) for name, per_backend in v.items() if PARAM_RE.match(name)}
+
+
+def param_value(cfg: ImageConfig, p: Parameter, b) -> str:
+    """A parameter's value for a build on this backend."""
+    if p.type == "iso":
+        return cfg.param_isos.get(p.name, {}).get(str(b.id)) or cfg.params.get(p.name, "")
+    return cfg.params.get(p.name, "")
 
 
 def iso_for(cfg: ImageConfig, b) -> str:
@@ -254,11 +284,18 @@ def validate_config(img: ImageDef, data: dict) -> ImageConfig:
     """Merge with the manifest defaults and validate, including every parameter's pattern."""
     base = _defaults(img)
     params = {**base["params"], **{k: v for k, v in (data.get("params") or {}).items() if k in base["params"]}}
-    cfg = ImageConfig.model_validate({**base, **data, "params": params})
+    known = {p.name for p in img.manifest.parameters if p.type == "iso"}
+    isos = {k: v for k, v in (data.get("param_isos") or {}).items() if k in known}
+    cfg = ImageConfig.model_validate({**base, **data, "params": params, "param_isos": isos})
     for p in img.manifest.parameters:
-        value = cfg.params.get(p.name, "")
-        if not re.fullmatch(p.pattern, value):
-            raise ValueError(f"{p.label}: {value!r} is not valid")
+        values = [cfg.params.get(p.name, "")]
+        if p.type == "iso":
+            values = [v for v in [*values, *cfg.param_isos.get(p.name, {}).values()] if v]
+            if any(CONTROL_RE.search(v) for v in values):
+                raise ValueError(f"{p.label}: invalid ISO")
+        for value in values:
+            if p.pattern and not re.fullmatch(p.pattern, value):
+                raise ValueError(f"{p.label}: {value!r} is not valid")
     return cfg
 
 
