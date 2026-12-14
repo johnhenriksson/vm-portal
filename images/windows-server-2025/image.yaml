@@ -29,9 +29,10 @@ parameters:
   - name: virtio_iso
     label: virtio-win ISO
     help: >-
-      Volume id of the virtio-win ISO on the ISO storage (disk and network drivers,
-      guest agent), e.g. local:iso/virtio-win-0.1.302.iso.
-    default: local:iso/virtio-win.iso
+      The virtio-win ISO on the backend's ISO storage (disk and network drivers,
+      guest agent), from the virtio-win project's releases.
+    type: iso
+    match: "virtio-win*.iso"
     pattern: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}:iso/[A-Za-z0-9][A-Za-z0-9_.+-]{0,150}\\.iso$"
   - name: image_index
     label: Edition (image index)
