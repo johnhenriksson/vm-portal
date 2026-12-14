@@ -1,3 +1,0 @@
-# Seeds hold a password; Packer variable files hold the token.
-*.iso
-*.env
