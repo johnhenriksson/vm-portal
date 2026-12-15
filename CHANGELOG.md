@@ -7,7 +7,7 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-14
+## [0.2.0] - 2026-12-15
 
 Windows Server on Proxmox VE, a dark theme, and a portal that stays quick when a
 backend is down.
