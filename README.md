@@ -14,7 +14,9 @@ from the same web interface. One portal manages any number of *backends*
   disk), **autostart** with the host, notes, change owner, destroy, SSH command,
   and a **browser console** (noVNC) that works without access to the hosts
 - **Images**: a catalog of image definitions (Packer templates): Ubuntu
-  26.04 + Docker, Debian 13 + Docker and Rocky Linux 10 are built in. Configure each
+  26.04 + Docker, Debian 13 + Docker and Rocky Linux 10 are built in, and
+  Windows Server 2025 on Proxmox VE (bring your own media and licences; see
+  [docs/windows.md](docs/windows.md)). Configure each
   one's installer ISO, sizes and parameters; build with a live log (and cancel a
   build that hangs); old templates are pruned automatically. With editing turned
   on, admins create new
@@ -49,8 +51,9 @@ browser ──► FastAPI + htmx ──► jobs (in-process; logs in /data/jobs)
   the platform stops it instead of being undone).
 - **Guest setup** is done by a *guest driver* chosen by the image: `cloud-init`
   for Linux, delivered in VMware guestinfo on vSphere and on a small NoCloud
-  seed ISO on Proxmox (see [Proxmox VE](#proxmox-ve)). The interface in
-  `app/guests/` is ready for others, such as Windows.
+  seed ISO on Proxmox (see [Proxmox VE](#proxmox-ve)), and `cloudbase-init`
+  for Windows, on the same seed ISO (Proxmox VE only). The drivers are in
+  `app/guests/`.
 - **Backends and platforms**: a backend is one named connection (`app/backends.py`);
   its type is a *platform* module in `app/platforms/` (`vsphere.py`,
   `proxmox.py`) behind the interface in `app/platforms/base.py`: the API calls,
@@ -392,7 +395,8 @@ that section before offering vm-portal to third parties.
 ## Roadmap
 
 - Proxmox VE: confirm clusters with several nodes and VLAN tags on real hardware
-- Windows images (needs a sysprep or cloudbase-init guest driver)
+- Windows on vSphere, and licensing help for Windows (evaluation badges, a report of
+  Windows VMs per host)
 - NetBox as IPAM provider
 - Re-deploy or edit the compose app on an existing VM
 - OIDC login
