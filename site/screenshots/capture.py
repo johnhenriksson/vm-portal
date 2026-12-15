@@ -50,19 +50,35 @@ def shot(page, path: str, name: str, *, wait: str | None = None, prepare=None, f
         page.wait_for_selector(wait)
     if prepare:
         prepare(page)
+    page.mouse.move(VIEW["width"] - 2, VIEW["height"] - 2)    # no hover highlight from the last click
     page.wait_for_timeout(300)
     save_webp(page, page.screenshot(full_page=full, animations="disabled"), name, widths=widths)
+
+
+def login(browser, scheme: str):
+    """A signed-in admin page. The admin's theme is Automatic, so the portal follows scheme."""
+    page = browser.new_page(viewport=VIEW, device_scale_factor=2, color_scheme=scheme)
+    page.goto(BASE + "/login")
+    page.fill("input[name=username]", "admin")
+    page.fill("input[name=password]", "demo-password-123")
+    page.click("button[type=submit], form button")
+    page.wait_for_url(BASE + "/")
+    return page
+
+
+def pick_windows(page) -> None:
+    """Choose the Windows image on the create form, and show the Administrator password."""
+    page.click("label.choice:has-text('Windows Server 2025')")
+    page.fill("input[name=name]", "jump-02")
+    page.wait_for_selector("input[name=admin_password]:not([disabled])")
+    page.evaluate("document.querySelector('input[name=admin_password]').closest('section')"
+                  ".scrollIntoView({block: 'center'})")
 
 
 def main() -> None:
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport=VIEW, device_scale_factor=2, color_scheme="light")
-        page.goto(BASE + "/login")
-        page.fill("input[name=username]", "admin")
-        page.fill("input[name=password]", "demo-password-123")
-        page.click("button[type=submit], form button")
-        page.wait_for_url(BASE + "/")
+        page = login(browser, "light")
 
         shot(page, "/", "dashboard", widths=(800, 1360))   # the hero: smaller copies for phones
         shot(page, "/vms/new?backend=2", "create-vm", widths=(800, 1360))      # the Proxmox cluster: with a node to pick
@@ -71,6 +87,7 @@ def main() -> None:
              prepare=lambda pg: pg.evaluate("document.querySelector('#placement').scrollIntoView({block: 'start'});"
                                             " window.scrollBy(0, -90)"))
         shot(page, "/vms/web-01", "vm-detail", widths=(800, 1360))
+        shot(page, "/vms/new?backend=2", "create-vm-windows", prepare=pick_windows)
         shot(page, "/images?tab=definitions", "images",
              prepare=lambda pg: pg.evaluate("document.querySelector('details.new-def').open = false"))
         shot(page, "/jobs/8", "build-log", wait="#log:not(:empty)",
@@ -85,6 +102,13 @@ def main() -> None:
         page.click("text=Create and open editor")
         page.wait_for_url("**/images/defs/ubuntu-monitoring/files**")
         shot(page, "/images/defs/ubuntu-monitoring/files?path=ubuntu.pkr.hcl", "editor", wait=".code-editor.enhanced")
+
+        # The hero shots again with the device in dark mode: the site shows these to visitors
+        # whose device is dark too.
+        dark = login(browser, "dark")
+        shot(dark, "/", "dashboard-dark", widths=(800, 1360))
+        shot(dark, "/vms/new?backend=2", "create-vm-dark", widths=(800, 1360))
+        shot(dark, "/vms/web-01", "vm-detail-dark", widths=(800, 1360))
 
         if SITE:
             # bypass_csp: the page's CSP (rightly) refuses the injected style that crops it.

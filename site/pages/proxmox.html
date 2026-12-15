@@ -14,10 +14,15 @@
         <p class="fine">Apache-2.0 · one container · works with vSphere too</p>
       </div>
       <a class="hero-shot" href="{BASE}img/create-vm.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)"
+                  srcset="{BASE}img/create-vm-dark-800.webp 800w, {BASE}img/create-vm-dark-1360.webp 1360w, {BASE}img/create-vm-dark.webp 2720w"
+                  sizes="(max-width: 900px) calc(100vw - 3rem), 620px">
         <img src="{BASE}img/create-vm.webp" width="1360" height="850" fetchpriority="high"
              srcset="{BASE}img/create-vm-800.webp 800w, {BASE}img/create-vm-1360.webp 1360w, {BASE}img/create-vm.webp 2720w"
              sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
-             alt="The create form for a Proxmox VE backend: image, node, size, network and SSH keys"></a>
+             alt="The create form for a Proxmox VE backend: image, node, size, network and SSH keys">
+        </picture></a>
     </div>
   </section>
 
@@ -51,8 +56,8 @@
       <div class="cards">
         <article class="card">
           <h3>Templates built with Packer</h3>
-          <p>Ubuntu 26.04 and Debian 13 with Docker, and Rocky Linux 10, built with Packer's
-            <code>proxmox-iso</code> builder from the installer ISO on your ISO storage. Start a build
+          <p>Ubuntu 26.04 and Debian 13 with Docker, Rocky Linux 10 and Windows Server 2025, built with
+            Packer's <code>proxmox-iso</code> builder from the installer ISO on your ISO storage. Start a build
             from the browser and watch the log; every build makes a new template and old ones are
             pruned.</p>
         </article>
@@ -119,6 +124,8 @@
         <li><strong>Tested</strong> on a single node with Proxmox VE 9.2: template builds of all three
           images, VMs with DHCP and static addresses, the console, power, resize, autostart, destroy and
           backups.</li>
+        <li><strong>Windows Server 2025</strong>: a template build and a working VM on a single node.
+          Static IPs on Windows haven't been tried on real hardware yet.</li>
         <li><strong>Built in, not yet tried on real hardware:</strong> clusters with several nodes
           (picking the node, following migrated VMs) and VLAN tags. They pass against a simulated API.</li>
         <li><strong>Proxmox VE 8</strong> is supported, with one difference in the role
@@ -154,8 +161,10 @@
       </details>
       <details class="faq">
         <summary>Does it support Windows VMs?</summary>
-        <p>Not yet. The built-in images are Linux with cloud-init; a Windows guest driver is on the
-          roadmap.</p>
+        <p>Yes, on Proxmox VE: a built-in Windows Server 2025 image with Cloudbase-Init. VMs get an
+          Administrator password, your SSH keys, Remote Desktop and a static IP or DHCP. You bring the
+          Windows and virtio-win ISOs and the licences; vm-portal ships no Microsoft software or keys.
+          See <a href="{BASE}docs/windows/">Windows Server</a>.</p>
       </details>
       <details class="faq">
         <summary>What does it cost?</summary>

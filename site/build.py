@@ -5,7 +5,7 @@
 
 - Copies the hand-written home page, 404 page and assets.
 - Wraps each content page in site/pages/ (only the <main> part) in the shared layout.
-- Turns the repository's own Markdown (README, docs/backup.md, SECURITY.md) into /docs/,
+- Turns the repository's own Markdown (README, docs/backup.md, docs/windows.md, SECURITY.md) into /docs/,
   so the documentation on the website is always the one in the pushed commit.
 - Writes sitemap.xml, each page dated by the last commit that changed its source.
 
@@ -72,6 +72,11 @@ DOCS = [
          "Encrypted backups of vm-portal: what they contain, passphrase or age keys, scheduled "
          "backups, recovering a VM or the whole portal, and moving to another host.",
          crumb="Backup and restore"),
+    Page("docs/windows/", "docs/windows.md",
+         "Windows Server · vm-portal documentation",
+         "Windows Server 2025 VMs on Proxmox VE with vm-portal: the ISOs and licences you bring, "
+         "activation, links to Microsoft's licensing terms, and what each VM gets.",
+         crumb="Windows Server"),
     Page("docs/security/", "SECURITY.md",
          "Security · vm-portal documentation",
          "vm-portal's threat model, what is in place to protect your hypervisors' credentials, "
@@ -158,14 +163,15 @@ def layout(page: Page, main: str, *, extra_head: str = "") -> str:
 
 def footer() -> str:
     links = " · ".join(f'<a href="{BASE}{p}">{name}</a>' for p, name in
-                       [("", "Home"), *NAV, ("docs/backup/", "Backup"), ("docs/security/", "Security")])
+                       [("", "Home"), *NAV, ("docs/windows/", "Windows"), ("docs/backup/", "Backup"),
+                        ("docs/security/", "Security")])
     return f"""<footer class="foot">
   <div class="wrap foot-row">
     <nav class="foot-nav" aria-label="Footer">{links} · <a href="{REPO}">GitHub</a></nav>
     <p>vm-portal is open source under the <a href="{REPO}/blob/main/LICENSE">Apache
       License 2.0</a>. <a href="{REPO}">Source on GitHub</a>.</p>
-    <p class="fine">Not affiliated with or endorsed by VMware, Broadcom or Proxmox Server Solutions. VMware, vSphere
-      and Proxmox are trademarks of their owners. This site uses no cookies, scripts or trackers.</p>
+    <p class="fine">Not affiliated with or endorsed by VMware, Broadcom, Proxmox Server Solutions or Microsoft.
+      VMware, vSphere, Proxmox and Windows are trademarks of their owners. This site uses no cookies, scripts or trackers.</p>
   </div>
 </footer>"""
 
