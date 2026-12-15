@@ -14,10 +14,15 @@
         <p class="fine">Apache-2.0 · one container · works with Proxmox VE too</p>
       </div>
       <a class="hero-shot" href="{BASE}img/vm-detail.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)"
+                  srcset="{BASE}img/vm-detail-dark-800.webp 800w, {BASE}img/vm-detail-dark-1360.webp 1360w, {BASE}img/vm-detail-dark.webp 2720w"
+                  sizes="(max-width: 900px) calc(100vw - 3rem), 620px">
         <img src="{BASE}img/vm-detail.webp" width="1360" height="850" fetchpriority="high"
              srcset="{BASE}img/vm-detail-800.webp 800w, {BASE}img/vm-detail-1360.webp 1360w, {BASE}img/vm-detail.webp 2720w"
              sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
-             alt="A VM's page in vm-portal: power, console, resize, autostart and the first-boot result"></a>
+             alt="A VM's page in vm-portal: power, console, resize, autostart and the first-boot result">
+        </picture></a>
     </div>
   </section>
 
@@ -35,8 +40,8 @@
           small IT teams with one or more vCenters.</li>
         <li><strong>Not built for</strong> approval workflows or quotas: anyone with an account can
           create VMs. Login is with local accounts for now (OIDC is on the roadmap).</li>
-        <li><strong>Linux only, for now</strong>: Ubuntu, Debian and Rocky Linux images are built in;
-          Windows needs a guest driver that's on the roadmap.</li>
+        <li><strong>Linux only on vSphere, for now</strong>: Ubuntu, Debian and Rocky Linux images are
+          built in. The Windows Server image works on Proxmox VE; on vSphere it's on the roadmap.</li>
       </ul>
     </div>
   </section>

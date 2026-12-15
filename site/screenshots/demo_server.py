@@ -123,8 +123,9 @@ PVE_TEMPLATES = [
     ("rocky-10-" + ago(days=2).strftime("%Y%m%d") + "-0400", ago(days=2)),
     ("debian-13-docker-" + ago(days=1).strftime("%Y%m%d") + "-0400", ago(days=1)),
     ("ubuntu-2604-docker-" + ago(days=5).strftime("%Y%m%d") + "-0400", ago(days=5)),
+    ("windows-server-2025-" + ago(days=4).strftime("%Y%m%d") + "-0500", ago(days=4)),
 ]
-PVE_ROCKY, PVE_DEBIAN, PVE_UBUNTU = (t[0] for t in PVE_TEMPLATES)
+PVE_ROCKY, PVE_DEBIAN, PVE_UBUNTU, PVE_WINDOWS = (t[0] for t in PVE_TEMPLATES)
 PVE_NODES = ["pve-01", "pve-02", "pve-03"]
 
 # name, owner, template, image, cpus, mem, disk, ip, mode, power, age, compose, notes
@@ -141,8 +142,10 @@ PVE_VMS = [
     ("k3s-01", "ops", PVE_ROCKY, "rocky-10", 4, 8192, 80, "198.51.100.21", "static", "poweredOn", 9, False, ""),
     ("k3s-02", "ops", PVE_ROCKY, "rocky-10", 4, 8192, 80, "198.51.100.22", "static", "poweredOn", 9, False, ""),
     ("mqtt-01", "alice", PVE_DEBIAN, "debian-13", 1, 2048, 20, "198.51.100.23", "static", "poweredOn", 4, True, ""),
+    ("jump-01", "ops", PVE_WINDOWS, "windows-server-2025", 4, 8192, 64, "198.51.100.24", "static", "poweredOn", 3,
+     False, "Admin jump host. Remote Desktop from the office network only."),
 ]
-NODE = {"k3s-01": "pve-01", "k3s-02": "pve-02", "mqtt-01": "pve-03"}
+NODE = {"k3s-01": "pve-01", "k3s-02": "pve-02", "mqtt-01": "pve-03", "jump-01": "pve-02"}
 
 
 # --- fake vCenter ---------------------------------------------------------------------
@@ -190,10 +193,14 @@ vsphere.set_autostart = lambda b, name, moid, on: vsphere.Autostart(on, "esx-01.
 
 PVE_ISOS = ["cephfs:iso/ubuntu-26.04-live-server-amd64.iso", "cephfs:iso/debian-13.2.0-amd64-netinst.iso",
             "cephfs:iso/Rocky-10.1-x86_64-minimal.iso"]
+# Windows: the admin's own media and the virtio-win drivers (invented file names).
+PVE_WINDOWS_ISO = "cephfs:iso/WINDOWS_SERVER_2025_EVAL_x64FRE_en-us.iso"
+PVE_VIRTIO_ISO = "cephfs:iso/virtio-win-0.1.285.iso"
 
 
 def _pve_templates():
-    return [proxmox.VMInfo(name, True, created=created, disk_gb=20, host="pve-01") for name, created in PVE_TEMPLATES]
+    return [proxmox.VMInfo(name, True, created=created, disk_gb=40 if name.startswith("windows") else 20, host="pve-01")
+            for name, created in PVE_TEMPLATES]
 
 
 def _pve_node(name):
@@ -223,7 +230,7 @@ proxmox.vms_by_name = lambda b, fresh=False: _vms(b, PVE_VMS)
 proxmox.all_vms = lambda b, fresh=False: [*_pve_templates(), *_vms(b, PVE_VMS).values()]
 proxmox.used_ips = lambda b: {vm[7] for vm in PVE_VMS}
 proxmox.name_exists = lambda b, name: name in _vms(b, PVE_VMS)
-proxmox.list_isos = lambda b: PVE_ISOS
+proxmox.list_isos = lambda b: [*PVE_ISOS, PVE_WINDOWS_ISO, PVE_VIRTIO_ISO]
 proxmox.locations = lambda b: PVE_NODES
 proxmox.inventory = lambda *a, **kw: {
     "about": "Proxmox VE 9.2 (simulated for screenshots)", "nodes": [_pve_node(n) for n in PVE_NODES],
@@ -282,11 +289,16 @@ def seed() -> None:
         img = images.get(img_id)
         cfg = images.validate_config(img, {"isos": {str(vcenter.id): ISOS[iso], str(pve_id): PVE_ISOS[iso]}})
         images.save_config(img, cfg, by="admin")
+    img = images.get("windows-server-2025")     # Proxmox VE only
+    cfg = images.validate_config(img, {"isos": {str(pve_id): PVE_WINDOWS_ISO},
+                                       "param_isos": {"virtio_iso": {str(pve_id): PVE_VIRTIO_ISO}}})
+    images.save_config(img, cfg, by="admin")
 
     def add_vms(rows, backend_id, resource):
         for name, owner, tmpl, image_id, cpus, mem, disk, ip, mode, _power, days, compose, notes in rows:
             created = ago(days=days, hours=3)
-            login = {"debian-13": "debian", "rocky-10": "rocky"}.get(image_id, "ubuntu")
+            login = {"debian-13": "debian", "rocky-10": "rocky",
+                     "windows-server-2025": "Administrator"}.get(image_id, "ubuntu")
             vm_id = db.execute(
                 "INSERT INTO vms (name, status, template, cpus, memory_mb, disk_gb, ip_mode, ip, has_compose,"
                 " created_at, owner_id, console_login, vm_user, image_id, notes, autostart, backend_id) VALUES"

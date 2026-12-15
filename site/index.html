@@ -72,13 +72,18 @@
           <a class="btn" href="https://github.com/OWNER/vm-portal">View on GitHub</a>
           <a class="btn btn-outline" href="#quick-start">Quick start</a>
         </div>
-        <p class="fine">Apache-2.0 · Ubuntu 26.04, Debian 13 and Rocky Linux 10 templates built in</p>
+        <p class="fine">Apache-2.0 · Ubuntu 26.04, Debian 13, Rocky Linux 10 and Windows Server 2025 templates built in</p>
       </div>
       <a class="hero-shot" href="img/dashboard.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)"
+                  srcset="img/dashboard-dark-800.webp 800w, img/dashboard-dark-1360.webp 1360w, img/dashboard-dark.webp 2720w"
+                  sizes="(max-width: 900px) calc(100vw - 3rem), 620px">
         <img src="img/dashboard.webp" width="1360" height="850" fetchpriority="high"
              srcset="img/dashboard-800.webp 800w, img/dashboard-1360.webp 1360w, img/dashboard.webp 2720w"
              sizes="(max-width: 900px) calc(100vw - 3rem), 620px"
              alt="The portal's list of virtual machines: names, status, power, IP addresses and sizes, with the available images below">
+        </picture>
       </a>
     </div>
   </section>
@@ -148,13 +153,15 @@
       <ol class="flow">
         <li><span class="step">1</span><strong>Packer builds a template</strong>
           <span>from the installer ISO on your datastore or ISO storage: Ubuntu autoinstall, Debian
-            preseed or a Rocky kickstart, plus Docker, the guest tools and cloud-init.</span></li>
+            preseed, a Rocky kickstart or a Windows answer file, plus Docker on Linux, the guest tools
+            and cloud-init (Cloudbase-Init on Windows).</span></li>
         <li><span class="step">2</span><strong>OpenTofu clones it</strong>
           <span>with the size you chose, to where the backend's settings say: cluster, datastore and
             network on vSphere; node, storage and bridge on Proxmox VE. Each VM keeps its own state, so
             later changes and the final destroy are exact.</span></li>
         <li><span class="step">3</span><strong>cloud-init sets it up</strong>
-          <span>on first boot: hostname, network, SSH keys and your Compose app. The data arrives as
+          <span>on first boot: hostname, network, SSH keys and your Compose app (on Windows: the
+            Administrator password and SSH keys). The data arrives as
             VMware guestinfo or on a small seed ISO on Proxmox VE, and its secrets are removed once
             it's been read.</span></li>
       </ol>
@@ -187,8 +194,13 @@
           <figcaption><strong>Manage it.</strong> SSH command, console, power, resize, notes and owner.</figcaption>
         </figure>
         <figure>
+          <a href="img/create-vm-windows.webp"><img src="img/create-vm-windows.webp" width="1360" height="850" loading="lazy"
+             alt="Creating a Windows Server 2025 VM on Proxmox VE: SSH keys for Administrator and an Administrator password with Windows' rules"></a>
+          <figcaption><strong>Windows Server on Proxmox VE.</strong> An Administrator password and your SSH keys, set on first boot.</figcaption>
+        </figure>
+        <figure>
           <a href="img/images.webp"><img src="img/images.webp" width="1360" height="850" loading="lazy"
-             alt="Image definitions: Debian 13, Rocky Linux 10 and Ubuntu 26.04 cards with their build status"></a>
+             alt="Image definitions: Debian 13, Rocky Linux 10, Ubuntu 26.04 and Windows Server 2025 cards with their build status"></a>
           <figcaption><strong>Image definitions.</strong> Built-in starters and your own.</figcaption>
         </figure>
         <figure>
@@ -258,6 +270,8 @@ docker compose logs portal | grep "setup token"</code></pre>
           <li><strong>Ubuntu 26.04 + Docker</strong>: tested on vSphere and Proxmox VE.</li>
           <li><strong>Debian 13 + Docker</strong>: tested on vSphere and Proxmox VE.</li>
           <li><strong>Rocky Linux 10</strong>: tested on vSphere and Proxmox VE.</li>
+          <li><strong>Windows Server 2025</strong>: Proxmox VE only, tested on a single node. You bring the
+            ISOs and the licences; see <a href="docs/windows/">Windows Server</a>.</li>
         </ul>
         <h3>Proxmox VE</h3>
         <ul class="plain-list">
@@ -271,11 +285,11 @@ docker compose logs portal | grep "setup token"</code></pre>
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <nav class="foot-nav" aria-label="Footer"><a href="./">Home</a> · <a href="proxmox/">Proxmox VE</a> · <a href="vsphere/">vSphere</a> · <a href="docs/">Docs</a> · <a href="docs/backup/">Backup</a> · <a href="docs/security/">Security</a> · <a href="https://github.com/OWNER/vm-portal">GitHub</a></nav>
+    <nav class="foot-nav" aria-label="Footer"><a href="./">Home</a> · <a href="proxmox/">Proxmox VE</a> · <a href="vsphere/">vSphere</a> · <a href="docs/">Docs</a> · <a href="docs/windows/">Windows</a> · <a href="docs/backup/">Backup</a> · <a href="docs/security/">Security</a> · <a href="https://github.com/OWNER/vm-portal">GitHub</a></nav>
     <p>vm-portal is open source under the <a href="https://github.com/OWNER/vm-portal/blob/main/LICENSE">Apache
       License 2.0</a>. <a href="https://github.com/OWNER/vm-portal">Source on GitHub</a>.</p>
-    <p class="fine">Not affiliated with or endorsed by VMware, Broadcom or Proxmox Server Solutions. VMware, vSphere
-      and Proxmox are trademarks of their owners. This page uses no cookies, scripts or trackers.</p>
+    <p class="fine">Not affiliated with or endorsed by VMware, Broadcom, Proxmox Server Solutions or Microsoft.
+      VMware, vSphere, Proxmox and Windows are trademarks of their owners. This page uses no cookies, scripts or trackers.</p>
   </div>
 </footer>
 </body>

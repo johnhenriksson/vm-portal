@@ -22,10 +22,14 @@ from the same web interface. One portal manages any number of *backends*
   on, admins create new
   definitions from any existing one and edit them in a browser editor (syntax
   colouring, `packer validate` on save, history with restore).
-- **Users**: admins and regular users; users only see their own VMs and jobs
+- **Users**: admins and regular users; users only see their own VMs and jobs.
+  Each picks a light, dark or automatic (follow the device) theme on their
+  Account page
 - **Backends**: add vCenters and Proxmox VE clusters in the UI, each with its
   own connection, resource pickers and IP pool; users pick one when they create
-  a VM (or only admins, per backend). Secrets encrypted at rest
+  a VM (or only admins, per backend). Secrets encrypted at rest. A backend that
+  can't be reached doesn't slow the pages down: its VMs show as offline and the
+  portal retries it in the background
 - **Backups**: encrypted full backups (download, schedule, or command line) to
   rebuild the portal or move it to another host, and per-VM state exports;
   restore in the browser, during first-run setup or from the command line
@@ -289,9 +293,12 @@ and more nodes (`PROXMOX_NODES`, comma separated).
   which nothing else trusts. The portal never turns verification off: paste the
   certificate's SHA-256 fingerprint (the node > System > Certificates) and it
   accepts exactly that certificate, and gives OpenTofu and Packer exactly that
-  one too. Connect by a name or address the certificate covers. When a
-  connection is refused, the message shows the fingerprint the server presented,
-  to compare.
+  one too. Connect by a name or address the certificate covers: Packer and
+  OpenTofu check that too, and the backend page says when it doesn't. If the
+  node's address changed, correct it in `/etc/hosts` on the node, run
+  `pvecm updatecerts --force` and `systemctl restart pveproxy` there, and save
+  the new fingerprint. When a connection is refused, the message shows the
+  fingerprint the server presented, to compare.
 - **cloud-init** arrives on a small NoCloud seed ISO (label CIDATA) that the
   portal builds and uploads to the ISO storage for each new VM (Proxmox's own
   "snippets" would need SSH to every node). Once the VM's guest agent answers,
@@ -381,7 +388,8 @@ all three.
 ## Website
 
 The website lives in `site/` and is published to GitHub Pages. Its documentation
-pages are made from this README, `docs/backup.md` and `SECURITY.md`; see
+pages are made from this README, `docs/backup.md`, `docs/windows.md` and
+`SECURITY.md`; see
 `site/README.md` for previewing it and regenerating the screenshots.
 
 ## License

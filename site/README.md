@@ -7,8 +7,8 @@ push to `main`. Plain HTML and CSS: no scripts, nothing loaded from other sites.
 - `pages/`: the other pages (`proxmox.html` → `/proxmox/`, `vsphere.html` → `/vsphere/`),
   only their `<main>`; `build.py` adds the shared head, header and footer. Write `{BASE}` for
   the site's address and `{REPO}` for the repository. New pages go in `PAGES` in `build.py`.
-- Documentation (`/docs/`, `/docs/backup/`, `/docs/security/`) is made by `build.py` from the
-  repository's `README.md`, `docs/backup.md` and `SECURITY.md`, so it never drifts from
+- Documentation (`/docs/`, `/docs/backup/`, `/docs/windows/`, `/docs/security/`) is made by
+  `build.py` from the repository's `README.md`, `docs/backup.md`, `docs/windows.md` and `SECURITY.md`, so it never drifts from
   them. Links between those files become links between the pages; links to other files go
   to GitHub. Edit the Markdown, not the generated HTML.
 - `404.html`: shown for any missing address; its links are absolute for that reason.
