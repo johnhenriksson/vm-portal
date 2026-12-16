@@ -1,7 +1,13 @@
 """Run the real portal with made-up data, a fake vCenter and a fake Proxmox VE cluster, for
 the site's screenshots and videos.
 
-    .venv/bin/python site/screenshots/demo_server.py /path/to/empty-scratch-dir [port]
+    .venv/bin/python site/screenshots/demo_server.py /path/to/empty-scratch-dir [port] [--fresh]
+
+--fresh starts the portal as a new install: no users, no backends, no VMs, no templates. It
+asks for the setup token (always DEMO_SETUP_TOKEN, so a recording can type it) and the setup
+wizard connects to the fake Proxmox VE cluster and vCenter. A template build runs a stand-in
+for Packer that streams a believable log and makes the template appear. The getting-started
+tour (site/video/tour.py) records this.
 
 Everything here is invented: documentation IP ranges (192.0.2.0/24, 198.51.100.0/24),
 example.com names, fictional users. The fake vCenter and Proxmox cluster live only in this
@@ -16,8 +22,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-data = Path(sys.argv[1]).resolve()
-port = int(sys.argv[2]) if len(sys.argv) > 2 else 8099
+args = [a for a in sys.argv[1:] if a != "--fresh"]
+FRESH = "--fresh" in sys.argv[1:]
+data = Path(args[0]).resolve()
+port = int(args[1]) if len(args) > 1 else 8099
+# Shaped like a real one (secrets.token_urlsafe(18)), but fixed and invented.
+DEMO_SETUP_TOKEN = "q7Lm2VxR9cTk4NbW8sHa1Zfe"
 if data.exists() and any(data.iterdir()):
     sys.exit(f"{data} is not empty; give an empty scratch directory")
 data.mkdir(parents=True, exist_ok=True)
@@ -28,7 +38,7 @@ os.chdir(data)
 # Packer and xorriso aren't needed to render pages; stand-ins keep preflight checks quiet.
 fake_bin = data / "bin"
 fake_bin.mkdir()
-for tool in ("packer", "xorriso"):
+for tool in ("xorriso",):
     (fake_bin / tool).write_text("#!/bin/sh\nexit 0\n")
     (fake_bin / tool).chmod(0o755)
 
@@ -81,10 +91,46 @@ elif cmd == ["show"]:
 (fake_bin / "tofu").write_text(f"#!{sys.executable}\n" + FAKE_TOFU)
 (fake_bin / "tofu").chmod(0o755)
 
+# A stand-in for Packer. "build" streams a shortened Proxmox VE build log (vSphere gets the
+# same, it's only shown on Proxmox) and records the template, so the fake cluster lists it.
+FAKE_PACKER = '''
+import os, pathlib, sys, time
+from datetime import datetime, timezone
+if sys.argv[1:2] != ["build"]:
+    sys.exit(0)
+name = os.environ.get("PKR_VAR_vm_name", "template")
+src = "proxmox-iso.base"
+def say(line, pause):
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    print(f"{stamp}: {line}" if line else "", flush=True)
+    time.sleep(pause)
+for line, pause in [
+    (f"==> {src}: Creating VM", 0.5), (f"==> {src}: Starting HTTP server on port 8312", 0.3),
+    (f"==> {src}: Uploading the installer ISO to cephfs", 0.6), (f"==> {src}: Starting VM", 0.6),
+    (f"==> {src}: Typing the boot command", 1.2), (f"==> {src}: Waiting for SSH to become available...", 1.8),
+    (f"==> {src}: Connected to SSH!", 0.5),
+    (f"==> {src}: Provisioning with shell script: scripts/docker-engine.sh", 0.8),
+    (f"    {src}: + sudo apt-get update", 0.6), (f"    {src}: Setting up docker-ce (5:29.0.1-1) ...", 0.8),
+    (f"==> {src}: Provisioning with shell script: scripts/cleanup.sh", 0.5),
+    (f"    {src}: + sudo cloud-init clean --logs --seed", 0.4),
+    (f"==> {src}: Stopping VM", 0.6), (f"==> {src}: Converting VM to template", 0.5),
+    (f"Build \'{src}\' finished after 11 minutes 52 seconds.", 0.2), ("", 0),
+    ("==> Builds finished. The artifacts of successful builds are:", 0), (f"--> {src}: {name}", 0)]:
+    say(line, pause)
+with open(pathlib.Path(DATA) / "built-templates.txt", "a") as f:
+    f.write(name + "\\n")
+'''
+# The portal passes Packer only the variables it needs (jobs.child_env), so the data
+# directory is written into the script.
+(fake_bin / "packer").write_text(f"#!{sys.executable}\nDATA = {str(data)!r}\n" + FAKE_PACKER)
+(fake_bin / "packer").chmod(0o755)
+
 os.environ.update({
     "PATH": f"{fake_bin}:{os.environ['PATH']}",
     "DATA_DIR": str(data),
     "SECRET_KEY": secrets.token_urlsafe(32),
+})
+DEMO_ENV = {
     "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "demo-password-123",
     "VSPHERE_SERVER": "vcenter.example.com", "VSPHERE_USER": "svc-portal@vsphere.local",
     "VSPHERE_PASSWORD": "not-a-real-password", "VSPHERE_DATACENTER": "Datacenter",
@@ -94,7 +140,9 @@ os.environ.update({
     "IP_PREFIX": "24", "IP_DNS": "192.0.2.1",
     "DEFAULT_SSH_KEYS": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyOnlyForScreenshotsXXXXXXXXXXXXXXXX ops@example.com",
     "ALLOW_IMAGE_EDITING": "true",
-})
+}
+if not FRESH:   # a fresh install has nothing set in the environment
+    os.environ.update(DEMO_ENV)
 
 from app import db, images, ipam, jobs, users  # noqa: E402
 from app.platforms import proxmox, vsphere  # noqa: E402
@@ -147,11 +195,20 @@ PVE_VMS = [
 ]
 NODE = {"k3s-01": "pve-01", "k3s-02": "pve-02", "mqtt-01": "pve-03", "jump-01": "pve-02"}
 
+if FRESH:   # a new install: nothing on the backends until the portal builds and creates it
+    TEMPLATES, PVE_TEMPLATES, VMS, PVE_VMS = [], [], [], []
+
+
+def built_templates() -> list:
+    """Templates the stand-in Packer has built during this run, newest last."""
+    f = data / "built-templates.txt"
+    return [(name, datetime.now(timezone.utc)) for name in f.read_text().split()] if f.exists() else []
+
 
 # --- fake vCenter ---------------------------------------------------------------------
 
 def _templates():
-    return [vsphere.VMInfo(name, True, created=created) for name, created in TEMPLATES]
+    return [vsphere.VMInfo(name, True, created=created) for name, created in [*TEMPLATES, *built_templates()]]
 
 
 def _vms(b, rows=None):
@@ -200,7 +257,7 @@ PVE_VIRTIO_ISO = "cephfs:iso/virtio-win-0.1.285.iso"
 
 def _pve_templates():
     return [proxmox.VMInfo(name, True, created=created, disk_gb=40 if name.startswith("windows") else 20, host="pve-01")
-            for name, created in PVE_TEMPLATES]
+            for name, created in [*PVE_TEMPLATES, *built_templates()]]
 
 
 def _pve_node(name):
@@ -382,7 +439,20 @@ vsphere-iso.base: output will be in this color.
 
 from app.main import app  # noqa: E402
 
+def fresh() -> None:
+    """A new install: the portal asks for the setup token, which here is always the same."""
+    users.ensure_bootstrap()
+    users.setup_token = DEMO_SETUP_TOKEN
+    _ensure = users.ensure_bootstrap
+    # The app calls it again on start-up: keep the demo token while setup isn't done.
+    def keep_token():
+        _ensure()
+        if users.setup_token:
+            users.setup_token = DEMO_SETUP_TOKEN
+    users.ensure_bootstrap = keep_token
+
+
 if __name__ == "__main__":
     import uvicorn
-    seed()
+    fresh() if FRESH else seed()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

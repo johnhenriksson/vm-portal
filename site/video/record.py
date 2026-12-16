@@ -3,7 +3,8 @@
     record.py PORTAL_URL VARIANT OUT_DIR [REPO_URL]
 
 VARIANT is wide (16:9, the full tour for the website), square (1:1) or tall (9:16),
-the two short cuts for social media. Writes OUT_DIR/frames/*.jpg, the overlays
+the two short cuts for social media. tour.py imports this module for the narrated
+getting-started video (its own variant, long) and calls configure() first. Writes OUT_DIR/frames/*.jpg, the overlays
 (frame, captions, title and end cards) as PNGs, and timeline.json for compose.py.
 
 Frames are screenshots taken one at a time, not a screen recording: text stays sharp,
@@ -18,10 +19,6 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-BASE = sys.argv[1].rstrip("/")
-VARIANT = sys.argv[2]
-OUT = Path(sys.argv[3])
-REPO_URL = sys.argv[4] if len(sys.argv) > 4 else ""
 FPS = 30
 FONT = '"Inter", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif'
 LOGO = (Path(__file__).resolve().parents[1] / "favicon.svg").read_text()
@@ -34,10 +31,23 @@ LAYOUTS = {
                "caption": 50, "sub": 0},
     "tall":   {"canvas": (1080, 1920), "frame": (40, 330, 1000, 1480), "view": (680, 1006), "long": False,
                "caption": 62, "sub": 0},
+    # tour.py: the narrated getting-started video (YouTube, 1440p); chapter titles above the portal
+    "long":   {"canvas": (2560, 1440), "frame": (80, 130, 2400, 1290), "view": (1488, 800), "long": True,
+               "caption": 50, "sub": 0},
 }
-L = LAYOUTS[VARIANT]
-VW, VH = L["view"]
-SCALE = L["frame"][2] / VW
+BASE = VARIANT = REPO_URL = ""
+OUT = Path(".")
+L: dict = {}
+VW = VH = 0
+SCALE = 1.0
+
+
+def configure(base: str, variant: str, out: Path, repo_url: str = "") -> None:
+    global BASE, VARIANT, OUT, REPO_URL, L, VW, VH, SCALE
+    BASE, VARIANT, OUT, REPO_URL = base.rstrip("/"), variant, Path(out), repo_url
+    L = LAYOUTS[variant]
+    VW, VH = L["view"]
+    SCALE = L["frame"][2] / VW
 
 CURSOR_JS = """
 (() => {
@@ -369,7 +379,7 @@ def caption_png(pg, i: int, text: str, sub: str) -> str:
 
 def card(pg, name: str, eyebrow: str, headline: str, lead: str, foot: str) -> str:
     w, h = L["canvas"]
-    k = {"wide": 1.0, "square": 0.82, "tall": 0.95}[VARIANT]
+    k = {"wide": 1.0, "square": 0.82, "tall": 0.95, "long": 1.3}[VARIANT]
     return render(pg, f"""<div class="bg"></div>
       <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
                   text-align:center;color:#fff;padding:0 {int(80 * k)}px">
@@ -383,6 +393,7 @@ def card(pg, name: str, eyebrow: str, headline: str, lead: str, foot: str) -> st
 
 
 def main() -> None:
+    configure(sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else "")
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch()
