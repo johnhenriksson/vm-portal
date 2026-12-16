@@ -16,10 +16,10 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 scratch=$(mktemp -d)
 portal=
-trap '[ -n "$portal" ] && kill $portal 2>/dev/null; rm -rf "$scratch"' EXIT
+trap '[ -n "$portal" ] && kill $portal 2>/dev/null || :; rm -rf "$scratch"' EXIT
 
-# The end card shows where the code is: this checkout's GitHub remote, if it has one.
-repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^(git@|ssh://git@|https://)##; s#^([^/:]+):#\1/#; s#\.git$##' || true)
+# The end card points to the website, which links the code.
+repo=vm-portal.com
 
 docker build -q -t vm-portal-video-ffmpeg -f site/video/ffmpeg.Dockerfile site/video > /dev/null
 

@@ -1,11 +1,13 @@
 """Turn record.py's frames and overlays into an MP4 (H.264, 30 fps), with ffmpeg.
 
-    compose.py WORK_DIR OUT.mp4
+    compose.py WORK_DIR OUT.mp4 [AUDIO_DIR]
 
 Layers, bottom to top: the portal frames (scaled into their place on the canvas), the
 chrome (background, shadow, rounded corners), the captions, the title and end cards.
 Also writes OUT.jpg, a poster frame (the title card) for <video poster>. The audio track
-is silence: some social sites handle a video without one badly.
+is silence (some social sites handle a video without one badly), unless the timeline lists
+narration clips (tour.py does, when narrate.py has made them): those are read from AUDIO_DIR
+and placed at their start times.
 """
 import json
 import subprocess
@@ -14,6 +16,7 @@ from pathlib import Path
 
 work = Path(sys.argv[1])
 out = Path(sys.argv[2])
+audio_dir = Path(sys.argv[3]) if len(sys.argv) > 3 else None
 meta = json.loads((work / "timeline.json").read_text())
 W, H = meta["canvas"]
 X, Y, FW, FH = meta["frame"]
@@ -59,16 +62,52 @@ last = "v1"
 layers = [timed(c["png"], c["start"], c["end"], FADE, FADE, f"c{n}") for n, c in enumerate(meta["captions"])]
 layers.append(timed(meta["title"]["png"], 0, meta["title"]["end"], 0, 0.6, "title"))
 layers.append(timed(meta["end"]["png"], meta["end"]["start"], total, 0.7, 0, "end"))
+tracks = meta.get("tracks") or []
+for n, tr in enumerate(tracks):
+    # A track: strip-sized images in sequence (a blank one between them), laid over the
+    # strip they belong in. One small layer instead of a full-size layer per image: the
+    # narrated video has a hundred subtitles, and that many layers took gigabytes.
+    seq, t = [], 0.0
+    for item in tr["items"]:
+        if item["start"] > t + 0.001:
+            seq.append((tr["blank"], item["start"] - t))
+        seq.append((item["png"], item["end"] - max(t, item["start"])))
+        t = item["end"]
+    seq.append((tr["blank"], max(1 / FPS, total - t)))
+    listing = []
+    for png, dur in seq:
+        listing += [f"file '{png}'", f"duration {max(1 / FPS, dur):.3f}"]
+    listing.append(f"file '{seq[-1][0]}'")
+    (work / f"track-{n}.txt").write_text("\n".join(listing) + "\n")
+    k = inputs.count("-i")
+    inputs.extend(["-f", "concat", "-safe", "0", "-i", str(work / f"track-{n}.txt")])
+    graph.append(f"[{k}:v]fps={FPS},format=rgba[t{n}]")
 for n, label in enumerate(layers):
     graph.append(f"[{last}][{label}]overlay=0:0:eof_action=pass:format=auto[l{n}]")
     last = f"l{n}"
+for n, tr in enumerate(tracks):
+    bx, by = tr["band"][:2]
+    graph.append(f"[{last}][t{n}]overlay={bx}:{by}:eof_action=pass:format=auto[lt{n}]")
+    last = f"lt{n}"
 graph.append(f"[{last}]fade=in:st=0:d=0.4,format=yuv420p[out]")
 
-audio = inputs.count("-i")
+silence = inputs.count("-i")
 inputs += ["-f", "lavfi", "-t", f"{total:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+clips = meta.get("audio") or []
+if clips and audio_dir is None:
+    sys.exit("The timeline has narration: give the directory with its audio files")
+labels = [f"[{silence}:a]"]
+for n, clip in enumerate(clips):
+    k = inputs.count("-i")
+    inputs += ["-i", str(audio_dir / clip["file"])]
+    ms = int(clip["start"] * 1000)
+    graph.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={ms}|{ms}[a{n}]")
+    labels.append(f"[a{n}]")
+graph.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first[aout]")
+bitrate = "160k" if clips else "64k"
 cmd = ["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(graph),
-       "-map", "[out]", "-map", f"{audio}:a", "-t", f"{total:.3f}", "-r", str(FPS), "-c:v", "libx264",
-       "-preset", "slow", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k",
+       "-map", "[out]", "-map", "[aout]", "-t", f"{total:.3f}", "-r", str(FPS), "-c:v", "libx264",
+       "-preset", "slow", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", bitrate,
        "-movflags", "+faststart", str(out)]
 subprocess.run(cmd, check=True)
 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(work / meta["title"]["png"]), "-q:v", "3",
