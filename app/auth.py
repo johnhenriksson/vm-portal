@@ -38,6 +38,7 @@ def client_ip(request: Request) -> str:
 
 
 _epoch: str | None = None
+_SUSPENDED = "suspended:"   # stored epochs are token_urlsafe, so none starts with this
 
 
 def session_epoch() -> str:
@@ -51,6 +52,18 @@ def reset_session_epoch() -> None:
     """Forget the cached epoch (after a restore wrote a new one)."""
     global _epoch
     _epoch = None
+
+
+def suspend_sessions() -> None:
+    """Refuse every session, HTTP and WebSocket, until reset_session_epoch(): a full restore calls
+    this before it swaps the data in, as from then on a user id may belong to someone else. The
+    epoch becomes a fresh value no cookie holds; the cookies are kept in case the restore rolls back."""
+    global _epoch
+    _epoch = _SUSPENDED + secrets.token_urlsafe(16)
+
+
+def sessions_suspended() -> bool:
+    return str(_epoch).startswith(_SUSPENDED)
 
 
 def session_user(session: dict) -> dict | None:
@@ -69,8 +82,9 @@ def session_user(session: dict) -> dict | None:
 def current_user(request: HTTPConnection) -> dict | None:
     if hasattr(request.state, "user"):
         return request.state.user
+    suspended = sessions_suspended()
     u = session_user(request.session)
-    if u is None and request.session.get("uid") is not None:
+    if u is None and request.session.get("uid") is not None and not (suspended or sessions_suspended()):
         for k in ("uid", "sv", "sid", "ep"):
             request.session.pop(k, None)
     elif u is not None and "sid" not in request.session:

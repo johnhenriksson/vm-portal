@@ -130,6 +130,21 @@ def test_console_refuses_wrong_thumbprint(setup):
     assert e.value.code == 1011 and "thumbprint" in e.value.reason
 
 
+def test_console_refused_while_a_restore_runs(setup):
+    from app import jobs
+    c, _ = setup
+    login(c, "alice", "purple-otter-41")
+    jobs.paused = "A backup is being restored. Try again in a minute."
+    try:
+        with pytest.raises(WebSocketDisconnect) as e:
+            with c.websocket_connect("/vms/alice-vm/console/ws", subprotocols=["binary"],
+                                     headers=dict(ORIGIN)) as ws:
+                ws.receive_bytes()
+    finally:
+        jobs.paused = None
+    assert e.value.code == 1013 and "restored" in e.value.reason
+
+
 def test_console_button_only_for_running_vms(setup, monkeypatch):
     from app.platforms import vsphere
     c, _ = setup
