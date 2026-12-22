@@ -365,13 +365,13 @@ def _find_vm_locked(b, name: str, moid: str | None):
 
 def vm_facts(b, moid: str) -> dict | None:
     """Where a VM really is, by its id (None when vCenter has no such VM): its name,
-    whether it's a template, its notes, datacenter and folder (relative to the
-    datacenter's VM folder, as in Settings)."""
+    whether it's a template, its notes, its UUID (the provider's id for it), datacenter
+    and folder (relative to the datacenter's VM folder, as in Settings)."""
     with _session(b).lock:
         vm = vim.VirtualMachine(moid, _connect(b)._stub)
         try:
             facts = {"name": vm.name, "template": bool(vm.config.template),
-                     "annotation": vm.config.annotation or ""}
+                     "annotation": vm.config.annotation or "", "uuid": vm.config.uuid or ""}
             parts, node = [], vm.parent
             while node is not None and not isinstance(node, vim.Datacenter):
                 parts.append(node.name)
@@ -676,10 +676,11 @@ STATE_DATA = {("vsphere_datacenter", "this"), ("vsphere_compute_cluster", "this"
               ("vsphere_network", "this"), ("vsphere_virtual_machine", "template")}
 
 
-def import_problems(b, vm_id: str, name: str, tfvars: dict) -> list[str]:
+def import_problems(b, vm_id: str, name: str, tfvars: dict, tf_id: str | None = None) -> list[str]:
     """Confirm the id belongs to that very VM, inside this backend's datacenter (and folder),
-    and that vm-portal created it. Otherwise importing the state would hand the portal, and
-    a later destroy, some other VM."""
+    and that vm-portal created it; and that the state's resource id (tf_id) is that VM's
+    UUID, which the provider reads and deletes it by. Otherwise importing the state would
+    hand the portal, and a later destroy, some other VM."""
     c = b.cfg
     try:
         facts = vm_facts(b, vm_id)
@@ -688,6 +689,8 @@ def import_problems(b, vm_id: str, name: str, tfvars: dict) -> list[str]:
     if facts is None:
         return [f"vCenter has no VM with id {vm_id}"]
     problems = []
+    if tf_id is not None and (not facts.get("uuid") or tf_id != facts["uuid"]):
+        problems.append(f"The state is for the VM with UUID {tf_id[:40]!r}, not for {vm_id}")
     if facts["name"] != name:
         problems.append(f"In vCenter, {vm_id} is a VM named {facts['name']!r}")
     if facts["template"]:

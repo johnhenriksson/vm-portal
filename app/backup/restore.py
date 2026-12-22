@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import backends, db, jobs, provision, users
 from ..config import get_bootstrap
 from .archive import Backup, BackupError
-from .checks import check_state, check_state_platform, check_tfvars  # noqa: F401 - check_state is used by callers
+from .checks import check_state, check_state_platform, check_tfvars, check_vm_state  # noqa: F401 - check_state is used by callers
 from .collect import vm_entries
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ class VmImport:
     backend: object = None          # backends.Backend it goes on here
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    tf_id: str | None = None        # the resource's id in the state (checks.check_vm_state)
 
     @property
     def ok(self) -> bool:
@@ -58,14 +59,14 @@ def plan_vm_imports(b: Backup, acting_user: dict) -> list[VmImport]:
         r = e["row"]
         problems: list[str] = []
         try:
-            pf, moid = check_state_platform(r.name, e["state"])
+            pf, moid, tf_id, state = check_vm_state(r.name, e["state"])
             if e["tfvars"] is None:
                 raise BackupError(f"{r.name}: the backup has no variables file for it")
             tfvars = check_tfvars(r.name, e["tfvars"], pf)
         except BackupError as err:
             out.append(VmImport(r.name, r, e["state"], {}, "", e["owner"], problems=[str(err)]))
             continue
-        imp = VmImport(r.name, r, e["state"], tfvars, moid, e["owner"])
+        imp = VmImport(r.name, r, state, tfvars, moid, e["owner"], tf_id=tf_id)
         local = db.active_vm(r.name)
         if local:
             imp.backend = backends.of_vm(local)
@@ -114,7 +115,7 @@ def check_backends(imports: list[VmImport]) -> None:
         elif not b.configured:
             imp.problems.append(f"{b.name} isn't set up, so the VM can't be checked")
         else:
-            imp.problems.extend(b.platform.import_problems(b, imp.moid, imp.name, imp.tfvars))
+            imp.problems.extend(b.platform.import_problems(b, imp.moid, imp.name, imp.tfvars, imp.tf_id))
 
 
 def import_vms(imports: list[VmImport], names: list[str], user: dict, source: str) -> list[str]:

@@ -454,6 +454,9 @@ def test_import_checks_the_vm(b):
     assert "named 'db-01'" in proxmox.import_problems(b, "102", "web-01", {})[0]
     assert "no VM with id 999" in proxmox.import_problems(b, "999", "web-01", {})[0]
     assert any("didn't create it" in p for p in proxmox.import_problems(b, "102", "db-01", {}))
+    # The provider reads and deletes the VM by the state's resource id: it must be that VMID.
+    assert proxmox.import_problems(b, "101", "web-01", {}, "101") == []
+    assert "with id '102', not for 101" in proxmox.import_problems(b, "101", "web-01", {}, "102")[0]
 
 
 # --- the pages --------------------------------------------------------------------------

@@ -173,6 +173,10 @@ def test_vm_backup_names_its_backend_and_import_finds_it(monkeypatch):
 def test_proxmox_state_is_checked_by_its_own_rules():
     pf, vmid = checks.check_state_platform("pve-01", PVE_STATE)
     assert pf is PLATFORMS["proxmox"] and vmid == "104"
+    with pytest.raises(BackupError, match="no valid resource id"):     # written only with the id OpenTofu uses
+        checks.check_vm_state("pve-01", PVE_STATE)
+    with_id = PVE_STATE.replace(b'"vm_id": 104', b'"vm_id": 104, "id": "104"')
+    assert checks.check_vm_state("pve-01", with_id)[:3] == (pf, "104", "104")
     good = json.dumps({"name": "pve-01", "template": "t", "node": "pve1", "datastore": "local-lvm", "bridge": "vmbr0",
                        "pool": "", "template_vmid": 100, "template_node": "pve1",
                        "seed_iso": "local:iso/vm-portal-seed-pve-01.iso", "cpus": 2, "memory_mb": 2048,

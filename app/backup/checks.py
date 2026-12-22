@@ -29,6 +29,28 @@ MAX_STATE = 16 * 1024 * 1024
 TFVARS_STRINGS = {"template", "name", "metadata", "userdata", "annotation"}
 TFVARS_INTS = {"cpus": (1, 32), "memory_mb": (512, 262144), "disk_gb": (1, 65536)}
 
+# The keys OpenTofu reads in a state file (version 4), in each resource and in each instance.
+# It reads them with Go's encoding/json, which also fills a field from a key that differs only
+# in case ("Attributes" for "attributes"; of several such keys the last wins), where json.loads
+# is exact. A state with such a variant, or with two keys alike but for case, could have
+# OpenTofu act on another VM than the one checked here, so it is refused.
+STATE_KEYS = frozenset({"version", "terraform_version", "serial", "lineage", "outputs", "resources",
+                        "check_results", "encryption_version", "encrypted_data", "meta"})
+RESOURCE_KEYS = frozenset({"module", "mode", "type", "name", "each", "provider", "instances"})
+INSTANCE_KEYS = frozenset({"index_key", "status", "deposed", "schema_version", "attributes", "attributes_flat",
+                           "sensitive_attributes", "identity_schema_version", "identity", "private",
+                           "dependencies", "create_before_destroy"})
+
+
+def _keys_read_alike(name: str, obj: dict, known: frozenset) -> None:
+    """Refuse keys that OpenTofu, ignoring case, would read otherwise than this module does."""
+    seen = set()
+    for k in obj:
+        folded = k.casefold()
+        if folded in seen or (folded in known and k not in known):
+            raise BackupError(f"{name}: unexpected key {k[:40]!r} in the state (OpenTofu ignores case in keys)")
+        seen.add(folded)
+
 
 def check_state(name: str, data: bytes) -> str:
     """Validate a VM's OpenTofu state; returns the VM's id on its platform."""
@@ -37,6 +59,29 @@ def check_state(name: str, data: bytes) -> str:
 
 def check_state_platform(name: str, data: bytes):
     """Validate a VM's OpenTofu state; returns (the platform that wrote it, the VM's id there)."""
+    pf, moid, _, _ = _check_state(name, data)
+    return pf, moid
+
+
+def check_vm_state(name: str, data: bytes):
+    """Validate a VM's OpenTofu state that is to be written into its folder. Returns (the
+    platform, the VM's id there, the resource's id, the state to write). The resource's id
+    is what OpenTofu refreshes and destroys the VM by: the platform's import_problems checks
+    that it is the VM's own. What is written is the state as parsed and checked here, never
+    the bytes it came as, so OpenTofu reads exactly what was checked."""
+    pf, moid, attrs, state = _check_state(name, data)
+    tf_id = attrs.get("id")
+    if not isinstance(tf_id, str) or not tf_id or CONTROL_RE.search(tf_id):
+        raise BackupError(f"{name}: the state has no valid resource id for the VM")
+    try:
+        clean = json.dumps(state, indent=2).encode()
+    except RecursionError:
+        raise BackupError(f"{name}: the state file is nested too deeply") from None
+    return pf, moid, tf_id, clean
+
+
+def _check_state(name: str, data: bytes):
+    """check_state_platform's checks; returns (platform, VM id, the VM's attributes, the parsed state)."""
     if len(data) > MAX_STATE:
         raise BackupError(f"{name}: the state file is too large")
     try:
@@ -45,20 +90,24 @@ def check_state_platform(name: str, data: bytes):
         raise BackupError(f"{name}: the state file is not valid JSON") from None
     if not isinstance(state, dict) or state.get("version") != 4 or not isinstance(state.get("resources"), list):
         raise BackupError(f"{name}: not an OpenTofu/Terraform state file (version 4)")
+    _keys_read_alike(name, state, STATE_KEYS)
     pf = for_state(state)
     if pf is None:
         raise BackupError(f"{name}: the state uses an unexpected provider")
     providers = {f'provider["{a}"]' for a in (pf.TF_PROVIDER, pf.TF_LEGACY_PROVIDER) if a}
-    moid = None
+    moid = vm_attrs = None
     for r in state["resources"]:
         if not isinstance(r, dict) or "module" in r:
             raise BackupError(f"{name}: the state has resources the portal didn't create")
+        _keys_read_alike(name, r, RESOURCE_KEYS)
         key, mode = (r.get("type"), r.get("name")), r.get("mode")
         if r.get("provider") not in providers:
             raise BackupError(f"{name}: the state uses an unexpected provider")
         instances = r.get("instances")
-        if not isinstance(instances, list) or len(instances) > 1:
+        if not isinstance(instances, list) or len(instances) > 1 or not all(isinstance(i, dict) for i in instances):
             raise BackupError(f"{name}: unexpected instances in the state")
+        for inst in instances:
+            _keys_read_alike(name, inst, INSTANCE_KEYS)
         if mode == "data" and key in pf.STATE_DATA:
             continue
         if mode != "managed" or key != pf.TF_RESOURCE or moid is not None:
@@ -71,9 +120,10 @@ def check_state_platform(name: str, data: bytes):
         moid = pf.state_vm_id({"resources": [r]})
         if not isinstance(moid, str) or not pf.VM_ID_RE.match(moid):
             raise BackupError(f"{name}: the state has no valid {pf.API} id for the VM")
+        vm_attrs = attrs
     if moid is None:
         raise BackupError(f"{name}: the state has no VM in it")
-    return pf, moid
+    return pf, moid, vm_attrs, state
 
 
 def check_tfvars(name: str, data: bytes, pf=PLATFORMS["vsphere"]) -> dict:

@@ -213,9 +213,11 @@ class Platform(Protocol):
     VM_ID_RE: object                        # compiled pattern a VM id must match
     STATE_DATA: set[tuple[str, str]]        # data sources the module leaves in state
 
-    def import_problems(self, b, vm_id: str, name: str, tfvars: dict) -> list[str]:
+    def import_problems(self, b, vm_id: str, name: str, tfvars: dict, tf_id: str | None = None) -> list[str]:
         """Reasons not to import a VM from a backup: the id must belong to that very VM,
-        inside this backend's part of the platform, created by vm-portal. Empty = fine."""
+        inside this backend's part of the platform, created by vm-portal, and so must the
+        state's resource id (tf_id, what OpenTofu reads and destroys the VM by) whenever a
+        state is going to be written (None: only the id is checked). Empty = fine."""
 
     # Optional, found with getattr (a platform without it isn't asked):
     #   clean_seed(b, name, vm_id, wait) -> bool      replace a first-boot seed without secrets

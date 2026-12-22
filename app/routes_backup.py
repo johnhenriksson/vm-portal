@@ -276,14 +276,14 @@ async def state_history_restore(request: Request, name: str, version: str, user:
                                 "Enter your password to roll back the VM's state")
         data = match[0].read_bytes()
         from . import backends
-        pf, moid = restore.check_state_platform(name, data)
+        pf, moid, tf_id, data = restore.check_vm_state(name, data)
         current = provision.vm_moid(name)
         if current and current != moid:
             raise ValueError(f"That version belongs to another VM in {pf.API} ({moid}, now {current})")
         b = backends.of_vm(vm)
         if b is None or b.type != pf.NAME:
             raise ValueError("That version is from another kind of backend than the VM's")
-        imp = restore.VmImport(name, None, data, {}, moid, None, backend=b)
+        imp = restore.VmImport(name, None, data, {}, moid, None, backend=b, tf_id=tf_id)
         await asyncio.to_thread(restore.check_backends, [imp])
         if imp.problems:
             raise ValueError(imp.problems[0])

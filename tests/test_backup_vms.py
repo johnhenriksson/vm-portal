@@ -6,7 +6,16 @@ from app import db, provision, users
 from app.backup import archive, checks, collect, restore
 from app.backup.archive import BackupError
 
-from backup_helpers import PROVIDER, admin, good_facts, make_vm, state, tfvars  # noqa: F401
+from backup_helpers import PROVIDER, UUID, admin, good_facts, make_vm, state, tfvars  # noqa: F401
+
+OTHER_UUID = "4200aaaa-bbbb-4ccc-8ddd-eeeeffff0000"     # some other VM in vCenter
+
+
+def tampered(change) -> bytes:
+    """state(), changed in place by change(parsed state, its VM resource, the VM's instance)."""
+    s = json.loads(state())
+    change(s, s["resources"][1], s["resources"][1]["instances"][0])
+    return json.dumps(s).encode()
 
 
 @pytest.fixture
@@ -53,10 +62,31 @@ def test_export_waits_for_running_jobs(monkeypatch):
     (state(moid="vm-42; rm -rf"), "valid vCenter id"),
     (b'{"version": 3, "resources": []}', "version 4"),
     (b"not json", "not valid JSON"),
+    # OpenTofu (Go) reads keys regardless of case, and the last of a kind wins: a second VM
+    # hidden behind a key that differs only in case would be the one it destroys.
+    (tampered(lambda s, r, i: i.update(Attributes={"id": OTHER_UUID, "name": "prod-db", "moid": "vm-7"})),
+     "ignores case"),
+    (tampered(lambda s, r, i: i.update({"attribute" + chr(0x17F): {"id": OTHER_UUID}})), "ignores case"),  # long s
+    (tampered(lambda s, r, i: s.update(Resources=[r])), "ignores case"),
+    (tampered(lambda s, r, i: s.update(Version=3)), "ignores case"),
+    (tampered(lambda s, r, i: s["resources"][0].update(Mode="managed")), "ignores case"),
+    (tampered(lambda s, r, i: r.update(INSTANCES=[])), "ignores case"),
+    (tampered(lambda s, r, i: s.update(extra=1, EXTRA=2)), "ignores case"),
 ])
 def test_state_is_strictly_checked(bad, match):
     with pytest.raises(BackupError, match=match):
         checks.check_state("web-01", bad)
+
+
+def test_vm_state_gives_the_resource_id_and_the_state_as_checked():
+    raw = tampered(lambda s, r, i: s.update(serial=3, lineage="x", check_results=None, future_key={"a": 1}))
+    pf, moid, tf_id, clean = checks.check_vm_state("web-01", raw)
+    assert (pf.NAME, moid, tf_id) == ("vsphere", "vm-42", UUID) and json.loads(clean) == json.loads(raw)
+    for bad in (tampered(lambda s, r, i: i["attributes"].pop("id")),
+                tampered(lambda s, r, i: i["attributes"].update(id=42)),
+                tampered(lambda s, r, i: i["attributes"].update(id="a\nb"))):
+        with pytest.raises(BackupError, match="no valid resource id"):
+            checks.check_vm_state("web-01", bad)
 
 
 def test_tfvars_are_checked_and_lose_connection_settings():
@@ -111,6 +141,68 @@ def test_import_refuses_vms_that_are_not_the_portals(vcenter, change, match):
     with pytest.raises(ValueError, match="can't be imported"):
         restore.import_vms(plan, ["web-01"], admin(), "test")
     assert db.active_vm("web-01") is None
+
+
+def test_import_refuses_a_state_whose_resource_id_is_another_vm(vcenter):
+    """vm-42 checks out, but OpenTofu reads and destroys the VM by the state's id (its UUID)."""
+    import shutil
+    d = make_vm()
+    (d / "terraform.tfstate").write_bytes(state(uuid=OTHER_UUID))
+    b = export()
+    db.execute("DELETE FROM vms")
+    shutil.rmtree(d)
+    plan = restore.plan_vm_imports(b, admin())
+    restore.check_backends(plan)
+    assert any("not for vm-42" in p for p in plan[0].problems), plan[0].problems
+    with pytest.raises(ValueError, match="can't be imported"):
+        restore.import_vms(plan, ["web-01"], admin(), "test")
+    assert db.active_vm("web-01") is None and not d.exists()
+    from app.platforms import vsphere
+
+    from backup_helpers import vc
+    assert vsphere.import_problems(vc(), "vm-42", "web-01", {}, UUID) == []
+    vcenter["vm-42"] = {**good_facts(), "uuid": ""}      # vCenter reports none: no match either
+    assert "not for vm-42" in vsphere.import_problems(vc(), "vm-42", "web-01", {}, UUID)[0]
+    assert vsphere.import_problems(vc(), "vm-42", "web-01", {}) == []   # check-vms: no state is written
+
+
+def test_import_writes_the_state_as_checked_not_the_bytes_it_came_as(vcenter):
+    import shutil
+    d = make_vm()
+    # Of two "id" keys json.loads keeps the last; what's written has only the one checked.
+    raw = state().replace(f'"id": "{UUID}"'.encode(), f'"id": "{OTHER_UUID}", "id": "{UUID}"'.encode())
+    assert raw.count(OTHER_UUID.encode()) == 1
+    (d / "terraform.tfstate").write_bytes(raw)
+    b = export()
+    db.execute("DELETE FROM vms")
+    shutil.rmtree(d)
+    plan = restore.plan_vm_imports(b, admin())
+    restore.check_backends(plan)
+    assert plan[0].ok, plan[0].problems
+    restore.import_vms(plan, ["web-01"], admin(), "test")
+    written = (d / "terraform.tfstate").read_bytes()
+    assert OTHER_UUID.encode() not in written and json.loads(written) == json.loads(raw)
+    assert written == json.dumps(json.loads(raw), indent=2).encode()
+
+
+def test_vm_facts_report_the_uuid_the_provider_uses(monkeypatch):
+    from app.platforms import vsphere
+
+    from backup_helpers import vc
+
+    class FakeDC:
+        name, parent = "DC", None
+
+    class FakeVM:
+        def __init__(self, moid, stub):
+            self.name, self.parent = "web-01", type("F", (), {"name": "vm", "parent": FakeDC()})()
+            self.config = type("C", (), {"template": False, "annotation": "Created by vm-portal", "uuid": UUID})()
+
+    monkeypatch.setattr(vsphere, "_connect", lambda b: type("SI", (), {"_stub": None})())
+    monkeypatch.setattr(vsphere.vim, "VirtualMachine", FakeVM)
+    monkeypatch.setattr(vsphere.vim, "Datacenter", FakeDC)
+    facts = vsphere.vm_facts(vc(), "vm-42")
+    assert facts["uuid"] == UUID and facts["datacenter"] == "DC" and facts["folder"] == ""
 
 
 def test_import_checks_folder_and_missing_vm(vcenter, monkeypatch):
