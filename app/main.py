@@ -580,7 +580,12 @@ async def vm_power(request: Request, name: str, action: str, user: dict = Depend
     if action in ("shutdown", "reboot") and info and b.platform.GUEST_POWER_NEEDS_TOOLS and not info.tools_running:
         return await refuse(409, f"The guest tools in {name} aren't answering, so it can't be asked to"
                                  f" {POWER_ACTIONS[action].lower()}. Use Power off (hard) instead")
-    _, err = await on_backend(b, b.platform.power, name, action, provision.vm_moid(name))
+    vm_id = provision.vm_moid(name)
+    if vm_id is None and vm["status"] != "ready":
+        # Its create never finished (or its state is gone): a VM found by name may be someone else's.
+        return await refuse(409, f"{name} isn't ready and the portal has no id for its VM, so it won't"
+                                 " act on a VM found by name")
+    _, err = await on_backend(b, b.platform.power, name, action, vm_id)
     if err:
         return await refuse(502, err)
     db.audit(f"vm.power.{action}", name, username=user["username"], ip=client_ip(request))
@@ -692,7 +697,14 @@ async def vm_seed_cleanup(request: Request, name: str, user: dict = Depends(requ
         return await vm_page(request, vm, user, 400, "Nothing to clean up")
     if jobs.is_locked(f"vm:{name}"):
         return await vm_page(request, vm, user, 409, "A job is already running for this VM")
-    done, err = await on_backend(b, clean, name, provision.vm_moid(name), 20)
+    vm_id = provision.vm_moid(name)
+    if vm_id is None and vm["status"] != "ready":
+        # Its create never finished (or its state is gone): a VM found by name may be someone else's.
+        # Destroying the record removes its seed ISO (the platform's after_destroy).
+        return await vm_page(request, vm, user, 409, f"{name} isn't ready and the portal has no id for its VM, so"
+                                                     " it won't act on a VM found by name. Destroy it to remove"
+                                                     " its seed ISO")
+    done, err = await on_backend(b, clean, name, vm_id, 20)
     if err:
         return await vm_page(request, vm, user, 502, err)
     if not done:

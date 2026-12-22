@@ -443,11 +443,18 @@ def _find_vm(b, name: str, vm_id: str | None) -> dict:
         if row is None or row.get("name") != name or row.get("template"):
             raise LookupError(f"VM {name!r} is no longer in Proxmox")
         return row
+    # No VMID recorded: only an unambiguous match, and only one an import would accept too
+    # (in the backend's pool, made by vm-portal), never just any VM in the cluster.
     matches = [r for r in rows if r.get("name") == name and not r.get("template")]
     if len(matches) != 1:
         raise LookupError(f"VM {name!r} not found in Proxmox" if not matches else
                           f"More than one VM in Proxmox is named {name!r}; the portal won't guess which")
-    return matches[0]
+    row = matches[0]
+    problems = _scope_problems(b, row, _get(b, "nodes", row["node"], "qemu", row["vmid"], "config") or {})
+    if problems:
+        raise LookupError(f"The portal has no VMID for VM {name!r}, and the VM of that name in Proxmox"
+                          f" may not be its own: {'; '.join(problems)}")
+    return row
 
 
 def _find_template(b, name: str) -> dict:
@@ -1076,6 +1083,13 @@ def import_problems(b, vm_id: str, name: str, tfvars: dict, tf_id: str | None = 
         problems.append(f"In Proxmox, {vm_id} is a VM named {row.get('name')!r}")
     if row.get("template"):
         problems.append(f"{vm_id} is a template")
+    return problems + _scope_problems(b, row, cfg)
+
+
+def _scope_problems(b, row: dict, cfg: dict) -> list[str]:
+    """Why a VM (its /cluster/resources row and its config) can't be one of this backend's:
+    outside its pool (when one is set), or not created by vm-portal."""
+    problems = []
     pool = b.cfg.proxmox_pool
     if pool and row.get("pool") != pool:
         problems.append(f"It's not in the backend's pool {pool!r}")
