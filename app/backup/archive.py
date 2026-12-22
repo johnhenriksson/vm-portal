@@ -20,6 +20,7 @@ import io
 import json
 import re
 import tarfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -36,6 +37,7 @@ PASSPHRASE_MIN = 16
 MAX_FILES = 20000
 MAX_FILE_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_BYTES = 512 * 1024 * 1024
+MAX_PAX_BYTES = 4096  # a pax header in a backup only holds a long name (ALLOWED_PATHS: ~320 bytes)
 
 _VM = r"[a-z][a-z0-9-]{1,30}[a-z0-9]"           # provision.NAME_RE
 _IMG = r"[a-z0-9][a-z0-9.-]{1,47}"              # images.ID_RE
@@ -46,6 +48,7 @@ ALLOWED_PATHS = re.compile(
     rf"|images/{_IMG}(?:/{_PART}){{1,4}}"
     r"|jobs/[0-9]{1,12}\.log"
 )
+_PAX_PATH_RECORD = re.compile(rb"([0-9]{1,20}) path=")
 AGE_HEADER = b"age-encryption.org/v1\n"
 
 
@@ -152,12 +155,62 @@ def pack(kind: str, files: dict[str, bytes], **meta) -> bytes:
     return buf.getvalue()
 
 
+def _block(size: int) -> int:
+    return -(-size // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+
+
+def _only_path_records(buf: bytes) -> bool:
+    """True when a pax header holds nothing but "path" records, read the way tarfile reads
+    them: record by record, until the end of the blocks or a NUL where a record would start."""
+    pos = 0
+    while pos < len(buf) and buf[pos] != 0:
+        m = _PAX_PATH_RECORD.match(buf, pos)
+        end = pos + int(m.group(1)) if m else 0
+        if not m or not m.end() < end <= len(buf) or buf[end - 1] != 0x0A:
+            return False
+        pos = end
+    return True
+
+
+def _check_headers(gz, max_bytes: int) -> None:
+    """Walk the tar headers before tarfile does. While it looks for the next member, tarfile reads
+    a GNU long name, a pax header or a sparse map whole into memory, at whatever size the header
+    claims, so before unpack() can check anything. Allow only what pack() writes: regular files,
+    each with at most one pax header holding its long name, within unpack()'s limits. File data
+    is skipped unread."""
+    members = total = 0
+    while True:
+        try:
+            info = tarfile.TarInfo.frombuf(gz.read(tarfile.BLOCKSIZE), tarfile.ENCODING, "surrogateescape")
+            if info.type == tarfile.XHDTYPE:
+                if not 0 <= info.size <= MAX_PAX_BYTES or not _only_path_records(gz.read(_block(info.size))):
+                    raise BackupError("The backup archive has an extended header vm-portal doesn't write")
+                info = tarfile.TarInfo.frombuf(gz.read(tarfile.BLOCKSIZE), tarfile.ENCODING, "surrogateescape")
+        except tarfile.HeaderError:
+            return  # the end of the archive, or damage that tarfile reports itself
+        members += 1
+        if members > MAX_FILES:
+            raise BackupError("The backup has too many files")
+        if not info.isreg() or info.type == tarfile.GNUTYPE_SPARSE:
+            raise BackupError(f"{info.name}: only regular files are allowed (no links or devices)")
+        if info.size > MAX_FILE_BYTES:
+            raise BackupError(f"{info.name}: too large")
+        if info.size < 0:
+            raise BackupError(f"{info.name}: truncated")
+        total += info.size
+        if total > max_bytes:
+            raise BackupError("The backup unpacks to more than the size limit (BACKUP_MAX_MB)")
+        gz.seek(_block(info.size), io.SEEK_CUR)
+
+
 def unpack(blob: bytes, max_bytes: int = DEFAULT_MAX_BYTES) -> Backup:
     """Read and check an archive in memory: only regular files at allowed paths, within limits,
     each listed in the manifest with a matching checksum, and nothing the manifest doesn't list."""
     files: dict[str, bytes] = {}
     total = 0
     try:
+        with gzip.GzipFile(fileobj=io.BytesIO(blob), mode="rb") as gz:
+            _check_headers(gz, max_bytes)
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
             for m in tf:
                 if len(files) >= MAX_FILES:
@@ -178,7 +231,7 @@ def unpack(blob: bytes, max_bytes: int = DEFAULT_MAX_BYTES) -> Backup:
                 if len(data) != m.size:
                     raise BackupError(f"{m.name}: truncated")
                 files[m.name] = data
-    except (tarfile.TarError, EOFError, OSError, gzip.BadGzipFile) as e:
+    except (tarfile.TarError, EOFError, OSError, gzip.BadGzipFile, zlib.error) as e:
         raise BackupError(f"The backup archive is damaged: {e}") from None
     if "manifest.json" not in files:
         raise BackupError("The backup has no manifest")
