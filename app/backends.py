@@ -279,7 +279,12 @@ def update(b: Backend, changes: dict, by: str, *, name: str | None = None, enabl
                          + " when you change the server")
     merged = {**stored, **changes}
     cfg = validate(b.type, {**merged, **{k: getattr(b.cfg, k) for k in b.locked}})
-    new = {k: getattr(cfg, k) for k in merged}
+    # What the environment sets is never stored here (only import_env does that). A stored
+    # value of such a field stays only while it's the one in effect; any other (a stale
+    # secret, a server stored before the variable was set) goes, so nothing saved here is
+    # ever paired with it once the environment stops setting that field.
+    new = {k: stored[k] if k in b.locked else getattr(cfg, k)
+           for k in merged if k not in b.locked or stored[k] == getattr(b.cfg, k)}
     changed = sorted(k for k in new if new[k] != stored.get(k, getattr(BackendFields(), k)))
     plain, secret = _split(b.type, new)
     sets, args = ["config=?", "secrets=?", "updated_at=?", "updated_by=?"], [json.dumps(plain), json.dumps(secret),
