@@ -33,5 +33,9 @@ if ($after) {
 
 # The build key. The SSH session Packer has open stays up for the shutdown command.
 Remove-Item (Join-Path $env:ProgramData 'ssh\administrators_authorized_keys') -Force
+# The SSH host keys, or every clone would have these and could pose as any other to SSH
+# clients. sshd keeps the keys it loaded, so that session is unaffected; it creates new
+# ones when it next starts, at each clone's first boot.
+Remove-Item (Join-Path $env:ProgramData 'ssh\ssh_host_*') -Force
 # C:\Windows\Temp stays: the install logs there have no secrets, and this very script
 # runs from it.
