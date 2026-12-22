@@ -91,6 +91,74 @@ def test_environment_secret_never_goes_to_another_server(monkeypatch):
     assert backends.get(bid).cfg.vsphere_server == "vc.lab"
 
 
+def offline(monkeypatch):
+    """Saving settings talks to no server: fail the test if it tries."""
+    import socket
+
+    def refuse(*a, **kw):
+        raise AssertionError(f"network use: {a!r}")
+    for name in ("getaddrinfo", "create_connection"):
+        monkeypatch.setattr(socket, name, refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+def test_saving_an_environment_backend_stores_nothing_from_the_environment(monkeypatch):
+    """A stale stored password (an upgrade, a restore) goes; the environment's isn't stored in its place."""
+    offline(monkeypatch)
+    users.create("boss", "correct horse battery", "admin")
+    bid = vc().id
+    db.execute("UPDATE backends SET secrets=? WHERE id=?",
+               (backends.encrypt_secrets({"vsphere_password": "stale-secret"}), bid))
+    assert backends.update(backends.get(bid), {"vsphere_folder": "portal"}, "t") == ["vsphere_folder"]
+    assert backends._stored(db.one("SELECT * FROM backends WHERE id=?", (bid,))) == {"vsphere_folder": "portal"}
+    files, _ = collect.full("boss")
+    assert b"vc-secret" not in files["secrets.json"] and b"stale-secret" not in files["secrets.json"]
+    assert backends.get(bid).cfg.vsphere_password == "vc-secret"
+
+
+def test_a_secret_saved_here_never_goes_with_a_server_the_environment_hid(monkeypatch):
+    """The server and TLS check come from the environment, the password from the UI: what was
+    stored for them before isn't kept beside the password once the environment stops setting them."""
+    offline(monkeypatch)
+    monkeypatch.setenv("VSPHERE_SERVER", "192.0.2.20")
+    monkeypatch.setenv("VSPHERE_INSECURE", "false")
+    monkeypatch.delenv("VSPHERE_PASSWORD")
+    config.get_settings.cache_clear()
+    bid = vc().id
+    db.execute("UPDATE backends SET config=? WHERE id=?",
+               (json.dumps({"vsphere_server": "192.0.2.99", "vsphere_insecure": True}), bid))
+    b = backends.get(bid)
+    assert (b.cfg.vsphere_server, b.cfg.vsphere_insecure) == ("192.0.2.20", False)
+    backends.update(b, {"vsphere_password": "pB"}, "t")
+    monkeypatch.delenv("VSPHERE_SERVER")
+    monkeypatch.delenv("VSPHERE_INSECURE")
+    config.get_settings.cache_clear()
+    b = backends.get(bid)
+    assert (b.cfg.vsphere_server, b.cfg.vsphere_insecure, b.cfg.vsphere_password) == ("", False, "pB")
+    assert not b.configured                            # needs its server again, not the old one
+
+    def no_files(*a, **kw):
+        raise AssertionError(f"file opened: {a!r}")
+    with monkeypatch.context() as m, pytest.raises(ValueError, match="Re-enter the password"):
+        m.setattr("builtins.open", no_files)
+        backends.update(b, {"vsphere_server": "192.0.2.99"}, "t")
+    assert backends.get(bid).cfg.vsphere_server == ""
+
+
+def test_a_save_keeps_what_was_imported_from_the_environment(monkeypatch):
+    """Import from environment, save, then remove the variables: the imported values stay."""
+    offline(monkeypatch)
+    monkeypatch.setenv("VSPHERE_SERVER", "192.0.2.20")
+    config.get_settings.cache_clear()
+    bid = vc().id
+    backends.import_env("t")
+    backends.update(backends.get(bid), {"vsphere_folder": "portal"}, "t")
+    drop_env(monkeypatch)
+    b = backends.get(bid)
+    assert b.configured and (b.cfg.vsphere_server, b.cfg.vsphere_password) == ("192.0.2.20", "vc-secret")
+    assert b.cfg.vsphere_folder == "portal" and b.cfg.ip_pool_end == "10.0.0.14"
+
+
 def test_full_backup_round_trip_with_two_backends(monkeypatch):
     pve = backends.create("Proxmox Oslo", "proxmox", {"proxmox_server": "pve.lab", "proxmox_token_id": "p@pve!t",
                                                       "proxmox_token_secret": "pve-secret"}, by="t")
