@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from . import backends, db, provision
+from . import backends, db, jobs, provision
 from .auth import client_ip, require_user, session_user
 
 log = logging.getLogger(__name__)
@@ -162,6 +162,9 @@ def _same_origin(ws: WebSocket) -> bool:
 
 @router.websocket("/vms/{name}/console/ws")
 async def console_ws(ws: WebSocket, name: str):
+    if jobs.paused:  # a restore is swapping the data in; the HTTP pause (main.py) skips WebSockets
+        await ws.close(code=1013, reason=jobs.paused[:120])
+        return
     user = session_user(ws.session)
     vm = db.active_vm(name)
     if not _same_origin(ws) or not can_access(vm, user):

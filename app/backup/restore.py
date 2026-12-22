@@ -515,6 +515,9 @@ def apply_full_restore(plan: FullRestore, by: str) -> None:
         p.close()
     moved, placed = [], []
     try:
+        # Refuse every session until the finally below reads the epoch again: once portal.db is
+        # swapped, a cookie's user id may be someone else's. After a rollback they work again.
+        auth.suspend_sessions()
         for item in SWAPPED:
             if (b.data_dir / item).exists():
                 (b.data_dir / item).rename(pre / item)

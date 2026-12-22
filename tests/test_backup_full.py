@@ -162,6 +162,40 @@ def test_undo_restore(keypair):
     assert users.by_name("carol") is None
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_sessions_are_refused_while_the_data_is_swapped(keypair, monkeypatch, fails):
+    """A cookie from before a restore never resolves against a swapped-in portal.db, where its
+    user id may be someone else's; if the swap is rolled back, the session works again."""
+    from pathlib import Path
+
+    from starlette.requests import Request
+    populate()
+    data, _ = full_backup([keypair[1]])
+    alice = users.by_name("alice")
+    session = {"uid": alice["id"], "sv": alice["session_version"], "sid": "s1", "ep": auth.session_epoch()}
+    assert auth.session_user(session)["username"] == "alice"
+    plan = restore.plan_full_restore(archive.read(data, keypair[0]))
+    staging = config.get_bootstrap().data_dir / restore.STAGING
+    seen, rename = [], Path.rename
+
+    def spy(self, target):
+        if self.name in restore.SWAPPED:
+            request = Request({"type": "http", "session": dict(session), "headers": []})
+            seen.append((auth.session_user(session), auth.current_user(request), request.session.get("uid")))
+            if fails and self == staging / "jobs":
+                raise OSError("disk full")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", spy)
+    if fails:
+        with pytest.raises(OSError):
+            restore.apply_full_restore(plan, by="boss")
+    else:
+        restore.apply_full_restore(plan, by="boss")
+    assert seen and all(s == (None, None, alice["id"]) for s in seen)   # refused, the cookie kept
+    assert (auth.session_user(session) is not None) == fails
+
+
 def tampered(files, path, change):
     files = dict(files)
     files[path] = json.dumps(change(json.loads(files[path]))).encode()
