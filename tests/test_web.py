@@ -188,6 +188,30 @@ def test_login_limits_count_every_spelling_of_a_name():
     assert users.login_retry_after("admin", "192.0.2.1")
 
 
+def test_throttle_failure_never_rescans_live_keys(monkeypatch):
+    import types
+    from app import users
+    clock = [1000.0]
+    monkeypatch.setattr(users, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    t = users.Throttle(limit=2, window=60)
+    for i in range(10_050):                            # a spray of distinct usernames
+        t.fail(f"spray{i}")
+    t.fail("target")
+    t.fail("target")
+    walked = []
+    real = users.Throttle._recent
+    monkeypatch.setattr(users.Throttle, "_recent", lambda self, k, now: walked.append(k) or real(self, k, now))
+    clock[0] = 1030.0
+    t.fail("mid")
+    assert not walked                                  # a failure doesn't walk the other keys
+    assert len(t._fails) == 10_052                     # live keys are kept, none evicted
+    assert t.retry_after("target")
+    clock[0] = 1061.0
+    t.fail("later")
+    assert not t.retry_after("target")
+    assert list(t._fails) == ["mid", "later"]          # expired keys are dropped as time passes
+
+
 def test_password_change_is_throttled():
     with client() as c:
         login(c)

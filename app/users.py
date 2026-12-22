@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from collections import OrderedDict
 
 from . import db
 from .config import get_bootstrap
@@ -144,7 +145,8 @@ class Throttle:
 
     def __init__(self, limit: int, window: float):
         self.limit, self.window = limit, window
-        self._fails: dict[str, list[float]] = {}
+        # Ordered by each key's latest failure, oldest first, so expired keys sit at the front.
+        self._fails: OrderedDict[str, list[float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def _recent(self, key: str, now: float) -> list[float]:
@@ -165,10 +167,15 @@ class Throttle:
         """Record a failure; returns its time, which forget() takes."""
         with self._lock:
             now = time.monotonic()
-            if len(self._fails) > 10_000:  # bound memory under a spray attack
-                for k in list(self._fails):
-                    self._recent(k, now)
+            # Drop keys whose latest failure is out of the window, from the front only: each
+            # key is dropped once, so a failure never walks the live keys, however many.
+            while self._fails:
+                oldest, ts = next(iter(self._fails.items()))
+                if now - ts[-1] < self.window:
+                    break
+                del self._fails[oldest]
             self._fails.setdefault(key, []).append(now)
+            self._fails.move_to_end(key)
             return now
 
     def forget(self, key: str, t: float) -> None:
