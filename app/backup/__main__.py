@@ -108,7 +108,8 @@ def cmd_create(args) -> None:
 
 def _open(args) -> tuple[archive.Backup, bool]:
     data = Path(args.file).read_bytes()
-    return archive.read(data, _secret(args), _max_bytes()), archive.encrypted_to_passphrase(data)
+    secret = _secret(args)
+    return archive.read(data, secret, _max_bytes()), archive.encrypted_to_passphrase(secret)
 
 
 def cmd_verify(args) -> None:

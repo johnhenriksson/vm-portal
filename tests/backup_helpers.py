@@ -1,5 +1,14 @@
 """Shared helpers for the backup tests: a VM with OpenTofu state, as the portal makes it."""
+import base64
+import hashlib
+import hmac
 import json
+import os
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from app import db, provision, users
 
@@ -54,3 +63,35 @@ def vc():
     """The vCenter backend the test environment describes (VSPHERE_* in conftest)."""
     from app import backends
     return next(b for b in backends.all_backends() if b.type == "vsphere")
+
+
+def age_encrypt_to(public_key: str, plaintext: bytes, nonce: bytes) -> bytes:
+    """An age v1 file encrypted to `public_key` (age1…), written by hand the way anyone holding the
+    public key can, so the caller picks the 16-byte payload nonce (https://age-encryption.org/v1)."""
+    def hkdf(ikm, salt, info):
+        return HKDF(hashes.SHA256(), 32, salt, info).derive(ikm)
+
+    def b64(data):
+        return base64.b64encode(data).rstrip(b"=")
+
+    acc = bits = 0
+    recipient = bytearray()
+    for c in public_key.strip().rpartition("1")[2][:-6]:   # bech32 data, without the checksum
+        acc, bits = (acc << 5) | "qpzry9x8gf2tvdw0s3jn54khce6mua7l".index(c), bits + 5
+        if bits >= 8:
+            bits -= 8
+            recipient.append((acc >> bits) & 0xFF)
+    recipient = bytes(recipient)
+    file_key, ephemeral = os.urandom(16), X25519PrivateKey.generate()
+    share = ephemeral.public_key().public_bytes_raw()
+    wrap_key = hkdf(ephemeral.exchange(X25519PublicKey.from_public_bytes(recipient)), share + recipient,
+                    b"age-encryption.org/v1/X25519")
+    body = ChaCha20Poly1305(wrap_key).encrypt(bytes(12), file_key, None)
+    header = b"age-encryption.org/v1\n-> X25519 " + b64(share) + b"\n" + b64(body) + b"\n---"
+    mac = hmac.new(hkdf(file_key, b"", b"header"), header, hashlib.sha256).digest()
+    out = header + b" " + b64(mac) + b"\n" + nonce
+    payload = ChaCha20Poly1305(hkdf(file_key, nonce, b"payload"))
+    chunks = [plaintext[i:i + 65536] for i in range(0, len(plaintext), 65536)] or [b""]
+    for n, chunk in enumerate(chunks):
+        out += payload.encrypt(n.to_bytes(11, "big") + bytes([n == len(chunks) - 1]), chunk, None)
+    return out
