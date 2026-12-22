@@ -421,7 +421,23 @@ def templates(b) -> list[VMInfo]:
 
 
 def vms_by_name(b, fresh: bool = False) -> dict[str, VMInfo]:
-    return {v.name: v for v in all_vms(b, fresh) if not v.is_template}
+    """VMs (not templates) by name. Names aren't unique in Proxmox, so, as in _find_vm, a
+    name stands for the VM with the VMID the portal recorded for it (its OpenTofu state),
+    and without one only for the single VM of that name: another VM that has, or later
+    gets, a portal VM's name never shows its address, node or power state in its place."""
+    from .. import provision
+    named: dict[str, list[VMInfo]] = {}
+    for v in all_vms(b, fresh):
+        if not v.is_template:
+            named.setdefault(v.name, []).append(v)
+    out = {}
+    for name, vs in named.items():
+        # Only a name the portal could have given has a state file to look in.
+        vm_id = provision.vm_moid(name) if provision.NAME_RE.match(name) else None
+        match = [v for v in vs if v.vm_id == vm_id] if vm_id else vs
+        if len(match) == 1:
+            out[name] = match[0]
+    return out
 
 
 def used_ips(b) -> set[str]:

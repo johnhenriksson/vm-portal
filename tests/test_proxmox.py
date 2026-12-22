@@ -189,6 +189,25 @@ def test_details_are_cached_but_the_list_is_fresh(b, pve):
     assert pve.calls()[n:] == [("GET", "/cluster/resources?type=vm")]
 
 
+def test_a_same_named_vm_never_stands_in_for_the_portals(monkeypatch):
+    """Names aren't unique in Proxmox: a portal VM is the one with its recorded VMID, in
+    whatever order the cluster lists them; a name without one is only trusted alone."""
+    from app.platforms.base import VMInfo
+    mine = VMInfo("web-01", False, "poweredOn", ip="10.0.0.11", vm_id="101", host="pve1")
+    other = VMInfo("web-01", False, "poweredOff", ip="10.6.6.6", vm_id="666", host="pve2")
+    lone = VMInfo("db-01", False, "poweredOff", ip="10.0.0.12", vm_id="102", host="pve1")
+    twins = [VMInfo("cache-01", False, "poweredOn", vm_id=str(n)) for n in (103, 104)]
+    monkeypatch.setattr(provision, "vm_moid", lambda name: {"web-01": "101"}.get(name))
+    for order in ([mine, other], [other, mine]):
+        monkeypatch.setattr(proxmox, "all_vms", lambda b, fresh=False, vs=[*order, lone, *twins]: vs)
+        vms = proxmox.vms_by_name(None)
+        assert vms["web-01"] is mine
+        assert vms["db-01"] is lone                     # no VMID recorded, and the only VM of that name
+        assert "cache-01" not in vms                    # no VMID recorded, and two VMs: no guess
+    monkeypatch.setattr(proxmox, "all_vms", lambda b, fresh=False: [other])
+    assert "web-01" not in proxmox.vms_by_name(None)    # the recorded VM is gone; another has its name
+
+
 def test_wrong_fingerprint_sends_nothing(pve):
     other = ":".join(["AB"] * 32)
     with pytest.raises(RuntimeError, match="doesn't match the saved fingerprint"):
