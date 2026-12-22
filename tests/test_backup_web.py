@@ -2,11 +2,12 @@ import json
 import re
 import shutil
 
+import pyrage
 import pytest
 
 from app import db, jobs, provision, users
-from app.backup import archive
-from backup_helpers import UUID, good_facts, make_vm, state
+from app.backup import archive, collect
+from backup_helpers import UUID, age_encrypt_to, good_facts, make_vm, state
 from test_web import client, csrf, login
 
 PASS = "a long enough backup passphrase"
@@ -107,6 +108,20 @@ def test_open_rejects_wrong_secret_and_password():
         assert r.status_code == 400 and "password" in r.text
         r = open_backup(c, b"just some file")
         assert r.status_code == 400 and "a vm-portal backup" in r.text
+
+
+def test_a_public_key_backup_cant_pass_for_a_passphrase_one():
+    # Anyone with the public key can make this file; its payload nonce spells a passphrase file's header line.
+    ident = pyrage.x25519.Identity.generate()
+    with client() as c:
+        login(c)
+        files, meta = collect.full("admin")
+        forged = age_encrypt_to(str(ident.to_public()), archive.pack("full", files, **meta), b"\n-> scrypt " + bytes(5))
+        assert b"\n-> scrypt " in forged[:256]
+        page = open_backup(c, forged, secret=str(ident))
+        assert page.status_code == 200 and "Restore everything" in page.text
+        assert "to public keys" in page.text and "with a passphrase" not in page.text
+        assert "anyone with the public key can make such a file" in page.text
 
 
 def test_full_restore_logs_everyone_out(fakes):

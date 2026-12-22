@@ -114,9 +114,13 @@ def decrypt(data: bytes, secret: str) -> bytes:
         raise BackupError("Can't decrypt the backup: wrong passphrase or key, or the file was changed") from None
 
 
-def encrypted_to_passphrase(data: bytes) -> bool:
-    """True when the file was encrypted with a passphrase (not to public keys)."""
-    return b"\n-> scrypt " in data[:256]
+def encrypted_to_passphrase(secret: str) -> bool:
+    """True when the file that `secret` just decrypted was encrypted with a passphrase (not to public keys).
+    decrypt() takes `secret` as a passphrase exactly when it isn't an age secret key, and age opens a
+    passphrase file only with its passphrase and a public-key file only with a matching secret key, so
+    this is exact. The file's own bytes can't tell: whoever made it chose them (the payload nonce right
+    after a public-key file's header, for one, can spell out a passphrase file's header line)."""
+    return not is_identity(secret)
 
 
 # --- archive -----------------------------------------------------------------------------

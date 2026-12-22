@@ -40,7 +40,7 @@ def test_round_trip_with_public_key(keypair):
     files = {"db/vms.json": b"[]", "vms/web-01/terraform.tfstate": b"{}"}
     data = archive.write("vms", files, recipients=[public], installation_id="abc")
     assert data.startswith(archive.AGE_HEADER) and b"tfstate" not in data
-    assert not archive.encrypted_to_passphrase(data)
+    assert not archive.encrypted_to_passphrase(secret)
     b = archive.read(data, secret)
     assert b.kind == "vms" and b.files == files and b.manifest["installation_id"] == "abc"
 
@@ -48,7 +48,7 @@ def test_round_trip_with_public_key(keypair):
 def test_passphrase_round_trip_and_wrong_passphrase():
     data = archive.write("full", {"secrets.json": b'{"vsphere_password": "a-stored-vcenter-password"}'},
                          passphrase="correct horse battery staple")
-    assert archive.encrypted_to_passphrase(data) and b"a-stored-vcenter-password" not in data
+    assert archive.encrypted_to_passphrase("correct horse battery staple") and b"a-stored-vcenter-password" not in data
     assert archive.read(data, "correct horse battery staple").json("secrets.json") == {"vsphere_password": "a-stored-vcenter-password"}
     with pytest.raises(BackupError, match="wrong passphrase"):
         archive.read(data, "wrong horse battery staple!!")

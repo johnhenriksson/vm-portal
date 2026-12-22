@@ -4,8 +4,9 @@ import os
 import pytest
 
 from app import config, db, users
+from app.backup import archive, collect
 from app.backup.__main__ import main
-from backup_helpers import make_vm
+from backup_helpers import age_encrypt_to, make_vm
 
 PASS = "a long enough cli passphrase"
 
@@ -54,6 +55,21 @@ def test_vm_backup_and_public_keys(tmp_path, capsys):
     assert main(["verify", out, "--identity-file", str(key)]) == 0
     assert "web-01: state OK" in capsys.readouterr().out
     assert main(["verify", out, "--passphrase-file", str(key)]) == 1  # not a passphrase backup
+
+
+def test_a_public_key_backup_cant_pass_for_a_passphrase_one(tmp_path, capsys):
+    # Anyone with the public key can make this file; its payload nonce spells a passphrase file's header line.
+    users.create("boss", "correct horse battery", "admin")
+    key = tmp_path / "key.txt"
+    main(["keygen", "--out", str(key)])
+    public = capsys.readouterr().out.strip()
+    files, meta = collect.full("cli")
+    forged = age_encrypt_to(public, archive.pack("full", files, **meta), b"\n-> scrypt " + bytes(5))
+    assert b"\n-> scrypt " in forged[:256]
+    out = tmp_path / "forged.vmpbak"
+    out.write_bytes(forged)
+    assert main(["verify", str(out), "--identity-file", str(key)]) == 0
+    assert "anyone with the public key can make such a file" in capsys.readouterr().out
 
 
 def test_restore_refuses_while_the_portal_runs(tmp_path, passfile):

@@ -86,7 +86,7 @@ async def _read_upload(file: UploadFile | None, secret: str) -> tuple[archive.Ba
     if len(data) > limit:
         raise ValueError(f"The file is larger than the limit ({get_bootstrap().backup_max_mb} MB, BACKUP_MAX_MB)")
     b = await asyncio.to_thread(archive.read, data, secret, limit)
-    return b, archive.encrypted_to_passphrase(data), file.filename[:200]
+    return b, archive.encrypted_to_passphrase(secret), file.filename[:200]
 
 
 # --- Settings → Backup ------------------------------------------------------------------
