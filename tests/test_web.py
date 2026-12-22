@@ -536,6 +536,52 @@ def test_creating_admin_credentials_needs_the_acting_admins_password():
         assert r.status_code == 400 and users.by_name("carol")["password_hash"] == carol["password_hash"]
 
 
+def test_enabling_a_disabled_admin_needs_the_acting_admins_password():
+    # Its old password would work again as an admin login, so a stolen session mustn't be enough.
+    import builtins
+    import os
+    import socket
+    from app import users
+    root, real_open, reached = os.path.realpath(os.path.join(os.path.dirname(__file__), "..")), builtins.open, []
+
+    def guarded_open(file, *args, **kwargs):
+        path = None if isinstance(file, int) else os.path.realpath(os.fsdecode(file))
+        if path is not None and os.path.commonpath([root, path]) != root:
+            reached.append(("open", path))
+            raise OSError("test: no file outside the workspace")
+        return real_open(file, *args, **kwargs)
+
+    def no_network(*args, **kwargs):
+        reached.append(("network", args))
+        raise OSError("test: no network")
+
+    with client() as c:
+        users.create("dave", "purple-otter-58", "admin")
+        users.create("erin", "yellow-heron-41", "user")
+        dave, erin = users.by_name("dave"), users.by_name("erin")
+        login(c)
+        token = csrf(c, "/settings/users")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(builtins, "open", guarded_open)
+            m.setattr(socket.socket, "connect", no_network)
+            m.setattr(socket, "getaddrinfo", no_network)
+            # Disabling needs no password, for admins and users alike.
+            for u in (dave, erin):
+                r = c.post(f"/settings/users/{u['id']}/disable", data={"csrf_token": token})
+            assert users.by_name("dave")["disabled"] and users.by_name("erin")["disabled"]
+            assert r.text.count("Enable admin (your password)") == 1  # dave's menu asks for it, erin's doesn't
+            for confirm in ("", "wrong-password-00"):
+                r = c.post(f"/settings/users/{dave['id']}/disable", data={"csrf_token": token, "confirm": confirm})
+                assert r.status_code == 400 and users.by_name("dave")["disabled"]
+            r = c.post(f"/settings/users/{dave['id']}/disable",
+                       data={"csrf_token": token, "confirm": "test-password-123"}, follow_redirects=False)
+            assert r.status_code == 303 and not users.by_name("dave")["disabled"]
+            # A regular user is enabled without it.
+            r = c.post(f"/settings/users/{erin['id']}/disable", data={"csrf_token": token}, follow_redirects=False)
+            assert r.status_code == 303 and not users.by_name("erin")["disabled"]
+        assert reached == []
+
+
 def test_invalid_stored_setting_is_ignored():
     from app import config, db
     db.save_settings({"template_max_age_days": 99999, "default_cpus": 4}, set(), by="test")
