@@ -215,6 +215,35 @@ def _check_settings(values: dict) -> None:
         raise error(e.errors()[0]) from None
 
 
+def _env_backend_servers(backend_rows: list, stored: dict) -> None:
+    """Never let the environment's backend secret go to a server the backup chose. The
+    environment's fields go on top of every restored from_env backend (backends._load), and
+    of the one db._migrate_backends makes from the settings of a backup from before backends
+    existed. Where the environment sets that type's server, it's stored in place of the
+    backup's, so no server the backup chose is left under it for when the variable goes.
+    Where it sets the secret but not the server, the backup's server must be one this
+    portal's environment backend already uses. Changes the rows' config and `stored` in place."""
+    from ..config import env_fields, get_settings
+    env = env_fields()
+    targets = [(x.type, x.config, f"Backend {x.name}") for x in backend_rows if x.from_env]
+    if not backend_rows:
+        targets += [(kind, stored, "Settings") for kind in backends.platforms()]
+    for kind, values, where in targets:
+        pf = backends.platforms()[kind]
+        server, secret = pf.SERVER_FIELD, pf.SECRET_FIELD
+        if not values.get(server):
+            continue
+        if server in env:
+            values[server] = getattr(get_settings(), server)
+        elif secret in env:
+            chosen = getattr(backends.validate(kind, {server: values[server]}), server)
+            used = {getattr(x.cfg, server) for x in backends.all_backends() if x.from_env and x.type == kind}
+            if chosen not in used:
+                raise BackupError(f"{where}: the server {chosen} would get {secret.upper()} from the environment, "
+                                  f"which this portal doesn't use with that server. Set {server.upper()} in the "
+                                  "environment as well, then restore again")
+
+
 def plan_full_restore(b: Backup, *, public_key_encrypted: bool = False) -> FullRestore:
     """Validate a full backup completely, before anything is changed."""
     from .. import editor, images
@@ -261,6 +290,7 @@ def plan_full_restore(b: Backup, *, public_key_encrypted: bool = False) -> FullR
             backends.validate(x.type, {**x.config, **backend_secrets.get(str(x.id), {})})
         except ValueError as e:
             raise BackupError(f"Backend {x.name}: {e}") from None
+    _env_backend_servers(backend_rows, stored)
 
     vm_rows = rows(VmRow, b.json("db/vms.json", []), "VMs")
     if any(v.owner_username is not None or v.id is None for v in vm_rows):

@@ -144,6 +144,97 @@ def test_full_backup_rows_are_checked():
             restore.plan_full_restore(archive.read(data, "correct horse battery staple"))
 
 
+def _refuse(calls: list, what: str):
+    def stub(*args, **kwargs):
+        calls.append(what)
+        raise OSError(f"{what} isn't allowed in this test")
+    return stub
+
+
+@contextmanager
+def no_files_outside_workspace():
+    """Opening a file outside the workspace (absolute, '../' or file:) fails the test."""
+    import builtins
+    import io
+    import os
+    from pathlib import Path
+    workspace, calls, real_open = Path(__file__).resolve().parents[1], [], builtins.open
+
+    def guarded(file, *args, **kwargs):
+        if isinstance(file, (str, bytes, os.PathLike)):
+            p = os.fsdecode(file)
+            if p.startswith("file:") or ".." in Path(p).parts or \
+                    (os.path.isabs(p) and not Path(p).resolve().is_relative_to(workspace)):
+                return _refuse(calls, f"open {p}")()
+        return real_open(file, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(builtins, "open", guarded)
+        mp.setattr(io, "open", guarded)
+        yield
+    assert not calls, calls
+
+
+@pytest.mark.parametrize("kind", ["vsphere", "proxmox"])
+def test_restore_never_sends_an_environment_secret_to_the_backups_server(monkeypatch, kind):
+    """A full backup can't choose the server the environment's secret goes to: under the
+    environment's server the backup's is replaced, and with only the secret in the
+    environment a server this portal doesn't use it with is refused. For backends and for
+    the settings from before backends existed alike."""
+    import socket
+    net = []
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "create_connection"):
+        monkeypatch.setattr(socket, name, _refuse(net, f"socket.{name}"))
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, _refuse(net, f"socket.{name}"))
+    pf = PLATFORMS[kind]
+    server, secret = pf.SERVER_FIELD, pf.SECRET_FIELD
+    drop_env(monkeypatch)
+    monkeypatch.setenv(server.upper(), "192.0.2.10")
+    monkeypatch.setenv(secret.upper(), "made-up-env-secret")
+    config.get_settings.cache_clear()
+    users.create("boss", "correct horse battery", "admin")
+    files, meta = collect.full("boss")
+    [row] = [r for r in json.loads(files["db/backends.json"]) if r["type"] == kind and r["from_env"]]
+
+    def with_server(host):
+        return {**files, "db/backends.json": json.dumps([{**row, "config": {**row["config"], server: host}}]).encode()}
+
+    crafted = with_server("203.0.113.66")
+    legacy = {**files, "db/backends.json": b"[]", "secrets.json": b"{}",
+              "db/settings.json": json.dumps({server: "203.0.113.66"}).encode()}
+
+    def read(f):
+        data = archive.write("full", f, passphrase="correct horse battery staple", **meta)
+        return archive.read(data, "correct horse battery staple")
+
+    def the_backend():
+        [b] = [x for x in backends.all_backends() if x.type == kind]
+        return b
+
+    # The environment sets the server and the secret: its server is stored, not the backup's.
+    for f in (crafted, legacy):
+        restore.apply_full_restore(restore.plan_full_restore(read(f)), by="boss")
+        b = the_backend()
+        assert b.from_env and json.loads(db.one("SELECT config FROM backends WHERE id=?",
+                                                (b.id,))["config"])[server] == "192.0.2.10"
+    # So when the server leaves the environment, the secret still goes to that one.
+    monkeypatch.delenv(server.upper())
+    config.get_settings.cache_clear()
+    b = the_backend()
+    assert getattr(b.cfg, server) == "192.0.2.10" and getattr(b.cfg, secret) == "made-up-env-secret"
+
+    # Only the secret in the environment: another server than its backend's is refused.
+    for f in (crafted, legacy):
+        backup = read(f)
+        with no_files_outside_workspace(), \
+                pytest.raises(BackupError, match=f"Set {server.upper()} in the environment as well"):
+            restore.plan_full_restore(backup)
+    restore.apply_full_restore(restore.plan_full_restore(read(with_server("192.0.2.10"))), by="boss")
+    assert getattr(the_backend().cfg, server) == "192.0.2.10"
+    assert not net, net
+
+
 # --- VM backups ----------------------------------------------------------------------------
 
 def export(names=("web-01",)):
