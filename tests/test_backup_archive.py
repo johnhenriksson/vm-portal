@@ -1,6 +1,8 @@
+import builtins
 import gzip
 import io
 import json
+import socket
 import tarfile
 
 import pyrage
@@ -117,6 +119,50 @@ def test_size_limits():
     assert archive.unpack(blob, max_bytes=4000)
     with pytest.raises(BackupError, match="size limit"):
         archive.unpack(blob, max_bytes=1000)  # checked on the declared sizes, before reading
+
+
+def test_long_names_still_round_trip():
+    name = "images/" + "a" * 48 + "/" + "b" * 64 + "/" + "c" * 64 + "/" + "d" * 64 + "/image.yaml"
+    blob = archive.pack("full", {name: b"x"})
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+        assert any(m.pax_headers.get("path") == name for m in tf)   # pack() writes a pax header
+    assert archive.unpack(blob).files == {name: b"x"}
+
+
+def tar_gz(info, **options):
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb") as gz, tarfile.open(fileobj=gz, mode="w", **options) as tf:
+        tf.addfile(info)
+    return buf.getvalue()
+
+
+def with_type(name, kind):
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    return info
+
+
+def with_pax(name, headers):
+    info = tarfile.TarInfo(name)
+    info.pax_headers = headers
+    return info
+
+
+@pytest.mark.parametrize("blob", [
+    tar_gz(tarfile.TarInfo("jobs/" + "1" * 120 + ".log"), format=tarfile.GNU_FORMAT),  # GNU long name
+    tar_gz(with_type("jobs/1.log", tarfile.GNUTYPE_SPARSE)),
+    tar_gz(tarfile.TarInfo("jobs/1.log"), pax_headers={"comment": "x"}),                  # global pax header
+    tar_gz(with_pax("jobs/1.log", {"GNU.sparse.major": "1", "GNU.sparse.minor": "0"})),
+    tar_gz(with_pax("jobs/1.log", {"path": "jobs/" + "1" * archive.MAX_PAX_BYTES})),
+], ids=["gnu-longname", "gnu-sparse", "pax-global", "pax-sparse", "pax-too-large"])
+def test_headers_pack_never_writes_are_refused_before_tarfile_reads_them(blob, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("the archive reached tarfile, a file or the network")
+    monkeypatch.setattr(tarfile, "open", unexpected)
+    monkeypatch.setattr(builtins, "open", unexpected)
+    monkeypatch.setattr(socket.socket, "connect", unexpected)
+    with pytest.raises(BackupError, match="only regular files|extended header"):
+        archive.unpack(blob)
 
 
 def test_archive_carries_no_host_details(keypair):
