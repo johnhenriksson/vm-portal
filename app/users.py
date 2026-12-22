@@ -91,8 +91,14 @@ def get(user_id: int) -> dict | None:
     return db.one("SELECT * FROM users WHERE id=?", (user_id,))
 
 
+def _lookup_name(username: str) -> str:
+    """The name by_name() looks up for `username`. Login limits are keyed on it too, so
+    every spelling that reaches one account counts against that account's limits."""
+    return username.strip().lower()
+
+
 def by_name(username: str) -> dict | None:
-    return db.one("SELECT * FROM users WHERE username=?", (username.strip().lower(),))
+    return db.one("SELECT * FROM users WHERE username=?", (_lookup_name(username),))
 
 
 def all_users() -> list[dict]:
@@ -155,13 +161,24 @@ class Throttle:
             ts = self._recent(key, now)
             return int(self.window - (now - ts[0])) + 1 if len(ts) >= self.limit else 0
 
-    def fail(self, key: str) -> None:
+    def fail(self, key: str) -> float:
+        """Record a failure; returns its time, which forget() takes."""
         with self._lock:
             now = time.monotonic()
             if len(self._fails) > 10_000:  # bound memory under a spray attack
                 for k in list(self._fails):
                     self._recent(k, now)
             self._fails.setdefault(key, []).append(now)
+            return now
+
+    def forget(self, key: str, t: float) -> None:
+        """Take back the one failure recorded at time t."""
+        with self._lock:
+            ts = self._fails.get(key)
+            if ts and t in ts:
+                ts.remove(t)
+                if not ts:
+                    del self._fails[key]
 
     def reset(self, key: str) -> None:
         with self._lock:
@@ -182,24 +199,48 @@ login_pair_throttle = Throttle(limit=5, window=15 * 60)
 login_user_cap = Throttle(limit=25, window=15 * 60)
 
 
+# Makes login_begin's check and count one step.
+_login_lock = threading.Lock()
+
+
 def _pair(username: str, ip: str) -> str:
     return f"{username}\0{ip}"
 
 
 def login_retry_after(username: str, ip: str) -> int:
+    username = _lookup_name(username)
     return max(ip_throttle.retry_after(ip), login_pair_throttle.retry_after(_pair(username, ip)),
                login_user_cap.retry_after(username))
 
 
+def login_begin(username: str, ip: str) -> tuple[int, float | None]:
+    """Start a login: (seconds to wait, None) if a limit is reached, else (0, attempt).
+    The attempt is counted as a failure right away, before the slow password check, so
+    concurrent guesses can't all pass the check before any of them is recorded. Pass the
+    attempt to login_succeeded if the password turns out right."""
+    with _login_lock:
+        wait = login_retry_after(username, ip)
+        if wait:
+            return wait, None
+        username = _lookup_name(username)
+        ip_throttle.fail(ip)
+        login_pair_throttle.fail(_pair(username, ip))
+        return 0, login_user_cap.fail(username)
+
+
 def login_failed(username: str, ip: str) -> None:
+    username = _lookup_name(username)
     ip_throttle.fail(ip)
     login_pair_throttle.fail(_pair(username, ip))
     login_user_cap.fail(username)
 
 
-def login_succeeded(username: str, ip: str) -> None:
+def login_succeeded(username: str, ip: str, attempt: float | None = None) -> None:
+    username = _lookup_name(username)
     ip_throttle.reset(ip)
     login_pair_throttle.reset(_pair(username, ip))
+    if attempt is not None:  # take back what login_begin counted for this login
+        login_user_cap.forget(username, attempt)
 
 
 def clear_throttles() -> None:
