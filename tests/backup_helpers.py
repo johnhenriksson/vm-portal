@@ -4,14 +4,15 @@ import json
 from app import db, provision, users
 
 PROVIDER = 'provider["registry.opentofu.org/vmware/vsphere"]'
+UUID = "42001111-2222-4333-8444-555566667777"   # the VM's UUID: the provider's id for it
 
 
-def state(name="web-01", moid="vm-42", extra=()):
+def state(name="web-01", moid="vm-42", extra=(), uuid=UUID):
     resources = [
         {"mode": "data", "type": "vsphere_datacenter", "name": "this", "provider": PROVIDER,
          "instances": [{"attributes": {"id": "datacenter-1"}}]},
         {"mode": "managed", "type": "vsphere_virtual_machine", "name": "this", "provider": PROVIDER,
-         "instances": [{"attributes": {"name": name, "moid": moid}}]},
+         "instances": [{"attributes": {"id": uuid, "name": name, "moid": moid, "uuid": uuid}}]},
         *extra,
     ]
     return json.dumps({"version": 4, "terraform_version": "1.10.0", "resources": resources}).encode()
@@ -46,7 +47,7 @@ def admin():
 
 def good_facts(name="web-01"):
     return {"name": name, "template": False, "annotation": "Created by vm-portal from x",
-            "datacenter": "DC", "folder": ""}
+            "datacenter": "DC", "folder": "", "uuid": UUID}
 
 
 def vc():

@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 
@@ -5,7 +6,7 @@ import pytest
 
 from app import db, jobs, provision, users
 from app.backup import archive
-from backup_helpers import good_facts, make_vm, state
+from backup_helpers import UUID, good_facts, make_vm, state
 from test_web import client, csrf, login
 
 PASS = "a long enough backup passphrase"
@@ -203,6 +204,35 @@ def test_state_history_rollback(fakes):
         assert r.status_code == 400 and "another VM" in r.text
         assert c.post("/vms/web-01/state-history/../../etc/restore",
                       data={"confirm": ADMIN_PW, "csrf_token": csrf(c, "/vms/web-01")}).status_code == 404
+
+
+def test_state_history_rollback_checks_what_opentofu_acts_on(fakes):
+    other = "4200aaaa-bbbb-4ccc-8ddd-eeeeffff0000"
+    with client() as c:
+        login(c)
+        d = make_vm()
+        provision.keep_state_history(d)
+        version = provision.state_history_files(d)[0].name
+        url = f"/vms/web-01/state-history/{version}/restore"
+        current = (d / "terraform.tfstate").read_bytes()
+        # The same moid, but the resource id (what OpenTofu destroys by) is another VM's UUID.
+        (d / "history" / version).write_bytes(state(uuid=other))
+        r = c.post(url, data={"confirm": ADMIN_PW, "csrf_token": csrf(c, "/vms/web-01")})
+        assert r.status_code == 400 and "not for vm-42" in r.text
+        # Another VM behind a key that differs only in case (OpenTofu reads keys regardless of case).
+        s = json.loads(state())
+        s["resources"][1]["instances"][0]["Attributes"] = {"id": other, "name": "prod-db", "moid": "vm-7"}
+        (d / "history" / version).write_bytes(json.dumps(s).encode())
+        r = c.post(url, data={"confirm": ADMIN_PW, "csrf_token": csrf(c, "/vms/web-01")})
+        assert r.status_code == 400 and "ignores case" in r.text
+        assert (d / "terraform.tfstate").read_bytes() == current
+        # What's written is the state as checked: of two "id" keys only the one checked is left.
+        raw = state().replace(f'"id": "{UUID}"'.encode(), f'"id": "{other}", "id": "{UUID}"'.encode())
+        (d / "history" / version).write_bytes(raw)
+        r = c.post(url, data={"confirm": ADMIN_PW, "csrf_token": csrf(c, "/vms/web-01")}, follow_redirects=False)
+        assert r.status_code == 303
+        written = (d / "terraform.tfstate").read_bytes()
+        assert other.encode() not in written and json.loads(written) == json.loads(raw)
 
 
 def test_restore_during_first_run_setup(monkeypatch, data_dir, tmp_path_factory):

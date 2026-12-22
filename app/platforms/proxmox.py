@@ -1051,9 +1051,12 @@ def api_host(b) -> str:
 
 # --- backups ------------------------------------------------------------------------------
 
-def import_problems(b, vm_id: str, name: str, tfvars: dict) -> list[str]:
+def import_problems(b, vm_id: str, name: str, tfvars: dict, tf_id: str | None = None) -> list[str]:
     """Confirm the VMID belongs to that very VM, that it's not a template, that it's in the
-    backend's pool (when one is set) and that vm-portal created it."""
+    backend's pool (when one is set) and that vm-portal created it; and that the state's
+    resource id (tf_id), which the provider reads and deletes the VM by, is that VMID."""
+    if tf_id is not None and tf_id != str(vm_id):
+        return [f"The state is for the VM with id {tf_id[:40]!r}, not for {vm_id}"]
     try:
         row = next((r for r in _rows(b, fresh=True) if str(r["vmid"]) == str(vm_id)), None)
         if row is None:
