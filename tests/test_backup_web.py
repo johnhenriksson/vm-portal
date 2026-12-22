@@ -167,6 +167,29 @@ def test_uploads_are_limited_before_parsing(monkeypatch):
     assert e.value.status_code == 411
 
 
+def test_only_backup_uploads_may_exceed_the_form_limit():
+    from app.auth import FORM_MAX_BYTES
+    from test_web import send_raw
+    with client() as c:
+        login(c)
+        # A file larger than the form limit still reaches the route, which finds it's no backup.
+        r = open_backup(c, b"x" * (FORM_MAX_BYTES + 2**20))
+        assert r.status_code == 400 and "larger than the limit" not in r.text
+    # The upload routes refuse a multipart body without a declared length before reading any of it.
+    body = b'--b\r\nContent-Disposition: form-data; name="file"; filename="x.vmpbak"\r\n\r\nxx\r\n--b--\r\n'
+    for path in ("/settings/backup/open", "/setup/restore"):
+        assert send_raw(path, body, {"content-type": "multipart/form-data; boundary=b"}) == (411, 0)
+    # Their form is one file and a few short fields, checked while parsing (before any token or login).
+    with client() as c:
+        upload = {"file": ("x.vmpbak", b"x")}
+        r = c.post("/setup/restore", data={f"f{i}": "x" for i in range(20)}, files=upload)
+        assert r.status_code == 400 and "Too many fields" in r.text
+        r = c.post("/setup/restore", data={"secret": "x" * 128 * 1024}, files=upload)
+        assert r.status_code == 400 and "exceeded maximum size" in r.text
+        r = c.post("/settings/backup/open", files=[("file", ("a", b"x")), ("file", ("b", b"x"))])
+        assert r.status_code == 400 and "Too many files" in r.text
+
+
 def test_requests_wait_while_a_restore_runs():
     with client() as c:
         login(c)
