@@ -199,18 +199,17 @@ async def login_form(request: Request):
 @app.post("/login")
 async def login(request: Request, username: str = Form(""), password: str = Form("")):
     ip, uname = client_ip(request), username.strip().lower()[:64]
-    wait = users.login_retry_after(uname, ip)
+    wait, attempt = users.login_begin(uname, ip)  # counts this attempt as a failure until it succeeds
     if wait:
         db.audit("login.throttled", f"user {uname!r}", ip=ip)
         return render(request, "login.html", status_code=429, username=uname,
                       error=f"Too many failed attempts. Try again in {wait // 60 + 1} minutes.")
     user = await asyncio.to_thread(users.authenticate, uname, password)
     if user is None:
-        users.login_failed(uname, ip)
         db.audit("login.failed", f"user {uname!r}", ip=ip)
         await login_failed_delay()
         return render(request, "login.html", status_code=401, username=uname, error="Wrong username or password")
-    users.login_succeeded(uname, ip)
+    users.login_succeeded(uname, ip, attempt)
     start_session(request, user)
     db.audit("login", username=user["username"], ip=ip)
     return RedirectResponse("/", status_code=303)

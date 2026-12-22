@@ -147,6 +147,47 @@ def test_login_lockout_does_not_lock_out_the_owner_elsewhere():
     assert users.login_retry_after("admin", "192.0.2.1")
 
 
+def test_concurrent_logins_are_counted_before_the_password_check(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app import users
+    checked = []
+
+    def slow_wrong(username, password):  # the password check, still running when the others arrive
+        checked.append(username)
+        time.sleep(0.3)
+        return None
+    with client() as c:
+        token = csrf(c)
+        monkeypatch.setattr(users, "authenticate", slow_wrong)
+
+        def attempt(_):
+            return c.post("/login", data={"username": "admin", "password": "guess-guess-guess",
+                                          "csrf_token": token}, follow_redirects=False).status_code
+        with ThreadPoolExecutor(10) as ex:
+            codes = list(ex.map(attempt, range(10)))
+    assert sorted(codes) == [401] * 5 + [429] * 5 and len(checked) == 5
+
+
+def test_login_limits_count_every_spelling_of_a_name():
+    from app import users
+    # Cut at 64 characters, these keep trailing whitespace that the account lookup strips.
+    names = ["admin" + (pad * 59)[:59] + "x" for pad in (" ", "\t", "\u3000", " \t", "\u2003")]
+    with client() as c:
+        for name in names:
+            assert login(c, username=name, password="wrong-password").status_code == 401
+        assert login(c).status_code == 429             # all five counted for admin from this IP
+    users.clear_throttles()
+    for i in range(24):                                # per-username cap, over many IPs and spellings
+        users.login_failed(f"ADMIN{' ' * (i % 3)}", f"198.51.100.{i}")
+    with client() as c:
+        assert login(c).status_code == 303             # its own count is taken back on success
+    assert not users.login_retry_after("admin", "192.0.2.1")
+    users.login_failed("admin\u3000", "192.0.2.2")
+    assert users.login_retry_after("admin", "192.0.2.1")
+
+
 def test_password_change_is_throttled():
     with client() as c:
         login(c)
