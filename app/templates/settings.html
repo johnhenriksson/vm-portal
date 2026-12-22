@@ -161,8 +161,15 @@
               <input type="password" name="confirm" required maxlength="256" autocomplete="current-password">
               <button class="btn-sm btn-outline">Make admin</button></form>
             {% endif %}
+            {% if u.disabled and u.role == "admin" %}
+            <form method="post" action="/settings/users/{{ u.id }}/disable" class="menu-form">{{ csrf_field(request) }}
+              <span class="label">Enable admin (your password)</span>
+              <input type="password" name="confirm" required maxlength="256" autocomplete="current-password">
+              <button class="btn-sm btn-outline">Enable</button></form>
+            {% else %}
             <form method="post" action="/settings/users/{{ u.id }}/disable">{{ csrf_field(request) }}
               <button>{{ "Enable" if u.disabled else "Disable" }}</button></form>
+            {% endif %}
             <hr>
             <form method="post" action="/settings/users/{{ u.id }}/password" class="menu-form">{{ csrf_field(request) }}
               <span class="label">Set new password</span>

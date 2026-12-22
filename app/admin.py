@@ -500,7 +500,7 @@ def _target_user(uid: int, me: dict) -> dict:
 
 
 # Creating credentials someone knows for an admin account (a new admin, a promotion, a
-# password reset) needs the acting admin's password, like the sensitive switches do:
+# password reset, enabling a disabled admin) needs the acting admin's password, like the sensitive switches do:
 # otherwise a stolen session could mint an admin it controls and pass that confirmation.
 
 @router.post("/settings/users")
@@ -538,9 +538,16 @@ async def user_role(request: Request, uid: int, user: dict = Depends(require_adm
 
 
 @router.post("/settings/users/{uid}/disable")
-async def user_disable(request: Request, uid: int, user: dict = Depends(require_admin)):
+async def user_disable(request: Request, uid: int, user: dict = Depends(require_admin), confirm: str = Form("")):
     u = _target_user(uid, user)
     disabled = 0 if u["disabled"] else 1
+    if not disabled and u["role"] == "admin":
+        # Enabling a disabled admin brings its password back into use as an admin login.
+        try:
+            await asyncio.to_thread(confirm_password, request, user, confirm, f"user.enable {u['username']}",
+                                    f"Enter your password to enable the admin {u['username']}")
+        except ValueError as e:
+            return render_settings(request, "users", status_code=400, error=str(e))
     db.execute("UPDATE users SET disabled=?, session_version=session_version+1 WHERE id=?", (disabled, uid))
     audit(request, user, "user.disabled" if disabled else "user.enabled", u["username"])
     return feedback.redirect(request, "/settings/users",
