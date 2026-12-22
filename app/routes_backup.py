@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile as StarletteUpload
 
 from . import db, feedback, jobs, provision, users
 from .admin import audit, confirm_password, render_settings
-from .auth import client_ip, require_admin
+from .auth import UPLOAD_FORM_LIMITS, client_ip, require_admin
 from .backup import archive, collect, restore
 from .backup.archive import BackupError
 from .config import get_bootstrap, get_settings
@@ -165,7 +165,7 @@ async def download(request: Request, user: dict = Depends(require_admin), what: 
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.post("/settings/backup/open")
+@router.post("/settings/backup/open", form_limits=UPLOAD_FORM_LIMITS)
 async def open_backup(request: Request, user: dict = Depends(require_admin), file: UploadFile | None = File(None),
                       secret: str = Form("", max_length=1024), confirm: str = Form("")):
     try:
@@ -345,7 +345,7 @@ async def setup_restore_form(request: Request):
     return render(request, "setup_restore.html", max_mb=get_bootstrap().backup_max_mb)
 
 
-@router.post("/setup/restore")
+@router.post("/setup/restore", form_limits=UPLOAD_FORM_LIMITS)
 async def setup_restore_open(request: Request, token: str = Form(""), file: UploadFile | None = File(None),
                              secret: str = Form("", max_length=1024)):
     if db.user_count():

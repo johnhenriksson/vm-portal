@@ -65,6 +65,68 @@ def test_post_without_csrf_is_rejected():
         assert r.status_code == 403
 
 
+def send_raw(path, body, headers, chunk=64 * 1024):
+    """POST `body` straight to the ASGI app, `chunk` bytes at a time.
+    Returns the response status and how many bytes of the body the app read."""
+    import asyncio
+    from app.main import app
+    pieces = [body[i:i + chunk] for i in range(0, len(body), chunk)]
+    read, status = 0, []
+
+    async def receive():
+        nonlocal read
+        if not pieces:
+            return {"type": "http.disconnect"}
+        piece = pieces.pop(0)
+        read += len(piece)
+        return {"type": "http.request", "body": piece, "more_body": bool(pieces)}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            status.append(message["status"])
+
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1",
+             "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(), "root_path": "",
+             "query_string": b"", "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 80),
+             "headers": [(b"host", b"127.0.0.1")] + [(k.encode(), v.encode()) for k, v in headers.items()]}
+    asyncio.run(app(scope, receive, send))
+    return status[0], read
+
+
+def test_form_bodies_have_a_size_limit(monkeypatch):
+    """Forms are parsed before any login or CSRF check: a body over FORM_MAX_BYTES is refused before
+    it is parsed, multipart or not, declared or chunked."""
+    from starlette import formparsers
+    from app.auth import FORM_MAX_BYTES
+    parsed = []
+    for cls in (formparsers.FormParser, formparsers.MultiPartParser):
+        async def parse(self, real=cls.parse):
+            parsed.append(await real(self))
+            return parsed[-1]
+        monkeypatch.setattr(cls, "parse", parse)
+    field = "x" * 500_000   # under Starlette's 1 MB per field: only the total is too large
+    multipart = "".join(f'--b\r\nContent-Disposition: form-data; name="f{i}"\r\n\r\n{field}\r\n'
+                        for i in range(10)).encode() + b"--b--\r\n"
+    urlencoded = "&".join(f"f{i}={field}" for i in range(10)).encode()
+    mp = {"content-type": "multipart/form-data; boundary=b"}
+    most = FORM_MAX_BYTES + 64 * 1024   # the limit, plus the chunk that crossed it
+    for path in ("/login", "/logout"):
+        # A declared length over the limit: refused before a byte is read.
+        assert send_raw(path, multipart, {**mp, "content-length": str(len(multipart))}) == (413, 0)
+        assert send_raw(path, urlencoded, {"content-type": "application/x-www-form-urlencoded",
+                                           "content-length": str(len(urlencoded))}) == (413, 0)
+        # Chunked: refused as soon as more than the limit has arrived.
+        status, read = send_raw(path, urlencoded, {"content-type": "application/x-www-form-urlencoded"})
+        assert status == 413 and read <= most
+    status, read = send_raw("/login", multipart, mp)
+    assert status == 413 and read <= most
+    assert send_raw("/logout", multipart, mp) == (411, 0)   # check_upload_size: multipart needs a length
+    assert not parsed
+    with client() as c:   # ordinary forms still work
+        assert login(c).status_code == 303
+        assert c.post("/logout", data={"csrf_token": csrf(c, "/")}, follow_redirects=False).status_code == 303
+
+
 def test_login_is_throttled():
     with client() as c:
         for _ in range(5):

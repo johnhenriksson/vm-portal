@@ -14,11 +14,19 @@ import secrets
 from fastapi import Depends, HTTPException, Request
 from markupsafe import Markup
 from starlette.requests import HTTPConnection
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import db, users
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SESSION_MAX_AGE = 60 * 60 * 12   # seconds a session cookie stays valid without use
+FORM_MAX_BYTES = 2 * 1024 * 1024  # any request body but a backup upload (forms are parsed into memory)
+# The routes that take a backup file (routes_backup.py): only a multipart POST to one of them may be
+# larger than FORM_MAX_BYTES, up to BACKUP_MAX_MB (check_upload_size).
+UPLOAD_PATHS = frozenset({"/settings/backup/open", "/setup/restore"})
+# Their forms hold one file and three short fields. Starlette's defaults (1000 fields and 1000 files,
+# each kept in memory up to 1 MB) would let a body of BACKUP_MAX_MB sit in memory before any check runs.
+UPLOAD_FORM_LIMITS = {"max_files": 1, "max_fields": 8, "max_part_size": 64 * 1024}
 
 
 class LoginRequired(Exception):
@@ -122,6 +130,56 @@ def check_upload_size(request: HTTPConnection) -> None:
         raise HTTPException(411, "Uploads need a Content-Length")
     if int(length) > limit:
         raise HTTPException(413, f"The file is larger than the limit ({get_bootstrap().backup_max_mb} MB, BACKUP_MAX_MB)")
+
+
+class BodyLimit:
+    """ASGI middleware: caps every request body before anything parses it.
+
+    Route Form() parameters and csrf_protect's form are parsed before any login or CSRF check,
+    and Starlette puts no total limit on a form. So the limit is checked when the body is first
+    read: against the declared Content-Length, then against the bytes actually received. A body
+    may be FORM_MAX_BYTES, except a multipart POST to UPLOAD_PATHS, which must declare its length
+    and may be up to BACKUP_MAX_MB (check_upload_size). The errors are raised from the read, inside
+    the app, so its error page reports them. Keep this inside the @app.middleware("http") one.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        conn = HTTPConnection(scope)
+        path, root = scope["path"], scope.get("root_path", "")
+        if root and path.startswith(root + "/"):
+            path = path[len(root):]
+        upload = scope["method"] == "POST" and path in UPLOAD_PATHS \
+            and conn.headers.get("content-type", "").startswith("multipart/")
+        too_large = "The request is longer than its Content-Length" if upload else \
+            f"The request is larger than the limit ({FORM_MAX_BYTES // 2**20} MB)"
+        limit: int | None = None
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal limit, received
+            if limit is None:   # first read: nothing of the body has been parsed yet
+                if upload:
+                    check_upload_size(conn)   # 411 without a Content-Length, 413 over BACKUP_MAX_MB
+                    limit = int(conn.headers["content-length"])
+                else:
+                    limit = FORM_MAX_BYTES
+                    length = conn.headers.get("content-length", "")
+                    if length.isdigit() and int(length) > limit:
+                        raise HTTPException(413, too_large)
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise HTTPException(413, too_large)
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 async def csrf_protect(request: HTTPConnection) -> None:

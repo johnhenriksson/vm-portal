@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import backends, crypto, datalock, db, feedback, firstboot, guests, health, images, ipam, jobs, power, provision, users
-from .auth import (SESSION_MAX_AGE, LoginRequired, client_ip, csrf_field, csrf_protect, current_user,
+from .auth import (SESSION_MAX_AGE, BodyLimit, LoginRequired, client_ip, csrf_field, csrf_protect, current_user,
                    end_session, require_admin, require_user, start_session)
 from .config import APP_DIR, PublicSettings, get_bootstrap, get_settings
 from .backup import schedule
@@ -66,6 +66,7 @@ app.add_middleware(
     same_site="strict",
     max_age=SESSION_MAX_AGE,
 )
+app.add_middleware(BodyLimit)   # before the @app.middleware below, so it sits inside it
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=APP_DIR / "templates")
 templates.env.globals["csrf_field"] = csrf_field
