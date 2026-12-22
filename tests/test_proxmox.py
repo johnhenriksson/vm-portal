@@ -1,6 +1,7 @@
 """Proxmox VE backends: the module is run against a small fake of Proxmox's HTTPS API (a
 real TLS server with a self-signed certificate, so the pinning is really exercised)."""
 import asyncio
+import dataclasses
 import datetime
 import ipaddress
 import json
@@ -279,6 +280,24 @@ def test_power_acts_on_the_recorded_vm(b, pve):
         proxmox.power(b, "web-01", "off", "102")                         # 102 is another VM now
     with pytest.raises(ValueError):
         proxmox.power(b, "web-01", "explode", "101")
+
+
+def test_without_a_vmid_only_the_portals_own_vm_is_acted_on(b, pve):
+    """No VMID recorded (a VM whose state is gone): a VM with its name counts only if an
+    import would accept it too, never just any VM in the cluster that has the name."""
+    proxmox.power(b, "web-01", "off", None)                              # made by vm-portal
+    assert ("POST", "/nodes/pve1/qemu/101/status/stop") in pve.calls()
+    for act in (lambda: proxmox.power(b, "db-01", "off", None), lambda: proxmox.set_autostart(b, "db-01", None, True),
+                lambda: proxmox.console_ticket(b, "db-01", None)):
+        with pytest.raises(LookupError, match="may not be its own: vm-portal didn't create it"):
+            act()
+    assert [(m, p) for m, p in pve.calls() if "/qemu/102/" in p and m != "GET"] == []
+    pooled = dataclasses.replace(b, cfg=b.cfg.model_copy(update={"proxmox_pool": "portal"}))
+    with pytest.raises(LookupError, match="not in the backend's pool 'portal'"):
+        proxmox.power(pooled, "web-01", "off", None)                     # outside the backend's pool
+    pve.api["GET /cluster/resources?type=vm"][1]["pool"] = "portal"
+    proxmox.power(pooled, "web-01", "off", None)
+    assert pve.calls("POST").count(("POST", "/nodes/pve1/qemu/101/status/stop")) == 2
 
 
 def test_autostart_is_the_vms_start_at_boot(b, pve):
@@ -700,6 +719,39 @@ def test_vm_page_shows_the_node(b, monkeypatch):
         assert "<dt>Node</dt><dd>pve1</dd>" in page
         assert "the QEMU guest agent" in page or "ssh " in page         # Proxmox's words, not VMware's
         assert "vCenter" not in page.split("<main")[1] and "VMware" not in page.split("<main")[1]
+
+
+def test_a_failed_vm_without_a_vmid_is_not_powered_or_cleaned_up(b, pve, monkeypatch):
+    """A create that failed before OpenTofu recorded a VMID has no VM of its own: one with
+    its name now (another portal's, a clone made by hand) is someone else's, even with
+    vm-portal's notes. With a VMID, or once ready, as before."""
+    from app.platforms import vsphere
+    monkeypatch.setattr(vsphere, "templates", lambda x: [])
+    monkeypatch.setattr(vsphere, "_connect", lambda x: pytest.fail("vCenter was asked"))
+    ids: dict[str, str] = {}
+    monkeypatch.setattr(provision, "vm_moid", lambda name: ids.get(name))
+    db.execute("INSERT INTO vms (name, status, template, cpus, memory_mb, disk_gb, ip_mode, created_at, backend_id,"
+               " seed_pending) VALUES ('web-01', 'failed', 't', 1, 1024, 10, 'dhcp', ?, ?, 1)", (db.now(), b.id))
+    stop = ("POST", "/nodes/pve1/qemu/101/status/stop")
+
+    def writes():
+        return [(m, p) for m, p in pve.calls() if m != "GET"]
+
+    with client() as c:
+        token = login(c)
+        for action in ("off", "on", "shutdown", "reboot"):
+            r = c.post(f"/vms/web-01/power/{action}", data={"csrf_token": token})
+            assert r.status_code == 409 and "has no id for its VM" in r.text
+        r = c.post("/vms/web-01/seed-cleanup", data={"csrf_token": token})
+        assert r.status_code == 409 and "Destroy it to remove its seed ISO" in r.text
+        assert writes() == []                       # Proxmox's web-01 (vm-portal's notes) wasn't touched
+        ids["web-01"] = "101"                       # its VM is known: failed, but still the portal's
+        r = c.post("/vms/web-01/power/off", data={"csrf_token": token})
+        assert r.status_code == 200 and writes() == [stop]
+        ids.clear()
+        db.execute("UPDATE vms SET status='ready' WHERE name='web-01'")
+        r = c.post("/vms/web-01/power/off", data={"csrf_token": token})
+        assert r.status_code == 200 and writes() == [stop, stop]     # the lookup by name decides
 
 
 def test_placement_says_why_nothing_can_be_chosen():
