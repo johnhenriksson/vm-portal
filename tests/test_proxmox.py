@@ -236,6 +236,28 @@ def test_parsing():
     assert not proxmox.GUEST_POWER_NEEDS_TOOLS          # ACPI works without the guest agent
 
 
+def test_guest_agent_addresses_must_be_addresses(monkeypatch):
+    import builtins
+    import socket
+
+    def refuse(*a, **kw):
+        raise AssertionError("guest_ips must not connect or open files")
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(builtins, "open", refuse)
+
+    def ips(*addresses, kind="ipv4"):
+        return proxmox.guest_ips([{"name": "ens18", "ip-addresses": [
+            {"ip-address": x, "ip-address-type": kind} for x in addresses]}])
+
+    bad = ["10.0.0.5 -oProxyCommand=\"sh -c 'id'\"", "10.0.0.5\nid", "-oProxyCommand=id", "10.0.0.5;id",
+           "10.0.0.5/24", "10.0.0", "300.1.2.3", "010.0.0.5", "fe80::1", "", None]
+    for x in bad:
+        assert ips(x) == [], x
+    assert ips("127.0.0.1", "127.8.9.10", "169.254.1.2") == []       # loopback and link-local, as before
+    assert ips(" 10.0.0.5 ", "10.0.0.5", "192.0.2.7", "0.0.0.0") == ["10.0.0.5", "192.0.2.7", "0.0.0.0"]
+    assert ips("10.0.0.5", kind="ipv6") == []
+
+
 @pytest.mark.parametrize("field, bad", [
     ("proxmox_token_id", "root@pam"), ("proxmox_token_id", "a@b!c d"), ("proxmox_node", "pve1/../x"),
     ("proxmox_storage", "local lvm"), ("proxmox_fingerprint", "AB:CD"), ("proxmox_token_secret", "a b"),
