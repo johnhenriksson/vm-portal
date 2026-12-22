@@ -58,7 +58,12 @@ def _put(p: Pending) -> None:
 def _take(token: str, owner: str, *, keep: bool = False) -> Pending:
     p = _pending.get(token) if isinstance(token, str) and TOKEN_RE.match(token) else None
     if p is None or p.expires < time.monotonic() or not secrets.compare_digest(p.owner, owner):
-        _pending.clear()
+        # Close the backup the token names, the caller's own and expired ones, but not someone
+        # else's for a made-up token: before the first user exists, anyone can post one.
+        now = time.monotonic()
+        for k, q in list(_pending.items()):
+            if q is p or q.expires < now or (owner and secrets.compare_digest(q.owner, owner)):
+                del _pending[k]
         raise HTTPException(410, "That backup is no longer open. Upload it again.")
     if not keep:
         _pending.pop(token, None)

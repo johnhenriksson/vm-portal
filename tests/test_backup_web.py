@@ -301,6 +301,54 @@ def test_restore_during_first_run_setup(monkeypatch, data_dir, tmp_path_factory)
         assert c.get("/setup/restore", follow_redirects=False).status_code == 303  # only while there are no users
 
 
+def test_a_stranger_cant_close_the_backup_the_installer_opened(monkeypatch, data_dir, tmp_path_factory):
+    import builtins
+    import os
+    import pathlib
+    import socket
+    with client() as c:
+        login(c)
+        blob = download(c).content
+    from app import auth, config
+    monkeypatch.setenv("DATA_DIR", str(tmp_path_factory.mktemp("fresh")))
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    config.reset_caches()
+    db._conn = None
+    auth.reset_session_epoch()
+    with client() as c, client() as stranger:
+        page = c.post("/setup/restore", data={"token": users.setup_token, "secret": PASS,
+                                               "csrf_token": csrf(c, "/setup/restore")},
+                      files={"file": ("x.vmpbak", blob)})
+        assert page.status_code == 200 and "Restore everything" in page.text
+        # Anyone can reach the setup pages and post made-up tokens: that mustn't close the installer's backup.
+        tok = csrf(stranger, "/setup/restore")
+        workspace, real_open, outside = pathlib.Path(__file__).resolve().parents[1], builtins.open, []
+
+        def guarded_open(file, *a, **k):
+            path = pathlib.Path(os.fsdecode(file)).resolve()
+            if not path.is_relative_to(workspace):
+                outside.append(path)
+                raise AssertionError(f"the request opened {path}")
+            return real_open(file, *a, **k)
+
+        def no_network(*a, **k):
+            outside.append(a)
+            raise AssertionError("the request used the network")
+        with monkeypatch.context() as m:
+            m.setattr(builtins, "open", guarded_open)
+            for name in ("getaddrinfo", "gethostbyname", "create_connection"):
+                m.setattr(socket, name, no_network)
+            m.setattr(socket.socket, "connect", no_network)
+            for made_up in ("x" * 32, "", "not a token"):
+                r = stranger.post("/setup/restore/confirm", data={"token": made_up, "typed": "RESTORE",
+                                                                  "csrf_token": tok})
+                assert r.status_code == 410
+        assert outside == []
+        r = c.post("/setup/restore/confirm", data={"token": token(page), "typed": "RESTORE",
+                                                   "csrf_token": csrf(c, "/setup/restore")}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/login?restored=1"
+
+
 def test_dashboard_warns_admins_when_backups_fail(monkeypatch):
     from app.backup import schedule
     monkeypatch.setattr(schedule, "health", lambda: {"state": "failing", "error": "disk full", "last_success": None})
