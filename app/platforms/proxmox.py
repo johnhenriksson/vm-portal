@@ -335,9 +335,16 @@ def guest_ips(interfaces: list[dict]) -> list[str]:
         if INTERNAL_IFACE_RE.match(str(nic.get("name", ""))):
             continue
         for a in nic.get("ip-addresses") or []:
-            ip = str(a.get("ip-address", ""))
-            if a.get("ip-address-type") == "ipv4" and not ip.startswith(("127.", "169.254.")):
-                out.append(ip)
+            if a.get("ip-address-type") != "ipv4":
+                continue
+            # The guest writes this answer: keep only what parses as an address, so nothing
+            # else in the string (spaces, ssh options) reaches the SSH command the pages offer.
+            try:
+                ip = ipaddress.IPv4Address(str(a.get("ip-address", "")).strip())
+            except ValueError:
+                continue
+            if not (ip.is_loopback or ip.is_link_local):
+                out.append(str(ip))
     return list(dict.fromkeys(out))
 
 
