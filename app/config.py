@@ -29,6 +29,7 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 # Proxmox names end up in API paths, so they are held to what Proxmox itself allows.
 PVE_TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z0-9._-]{1,64}$")
 PVE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+MAX_DATASTORES = 64      # per backend, beside its default: a dropdown, not an inventory
 
 
 class Bootstrap(BaseSettings):
@@ -94,7 +95,11 @@ class BackendFields(BaseModel):
     vsphere_insecure: bool = False
     vsphere_datacenter: str = Field("", max_length=255)
     vsphere_cluster: str = Field("", max_length=255)
-    vsphere_datastore: str = Field("", max_length=255)
+    vsphere_datastore: str = Field("", max_length=255)    # the default for VMs, and where templates are built
+    # More datastores users may put a VM on, beside vsphere_datastore. Auto: the create form
+    # offers "Automatic" (the allowed datastore with the most free space) as its default.
+    vsphere_datastores: Annotated[list[str], NoDecode] = []
+    vsphere_datastore_auto: bool = False
     vsphere_network: str = Field("", max_length=255)
     vsphere_folder: str = Field("", max_length=255)
 
@@ -106,7 +111,7 @@ class BackendFields(BaseModel):
     proxmox_token_secret: str = Field("", max_length=1024)
     proxmox_fingerprint: str = ""
     proxmox_node: str = ""
-    proxmox_storage: str = ""        # VM disks
+    proxmox_storage: str = ""        # VM disks: the default, and where templates are built
     proxmox_iso_storage: str = ""    # installer ISOs
     proxmox_bridge: str = ""
     proxmox_pool: str = ""           # optional: the resource pool the portal's VMs go in
@@ -114,6 +119,9 @@ class BackendFields(BaseModel):
     # More nodes of the cluster users may put a VM on, beside proxmox_node (the default,
     # and where templates are built). The storages and the bridge must exist on each.
     proxmox_nodes: Annotated[list[str], NoDecode] = []
+    # More storages users may put a VM's disks on, beside proxmox_storage (as vsphere_datastores).
+    proxmox_storages: Annotated[list[str], NoDecode] = []
+    proxmox_storage_auto: bool = False
 
     # Static IP pool for the free-IP finder
     ip_pool_start: str = ""
@@ -127,9 +135,10 @@ class BackendFields(BaseModel):
     def _split_dns(cls, v):
         return [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else v
 
-    @field_validator("proxmox_nodes", mode="before")
+    @field_validator("proxmox_nodes", "proxmox_storages", "vsphere_datastores", mode="before")
     @classmethod
-    def _split_nodes(cls, v):
+    def _split_names(cls, v):
+        """A string (the environment, a form's text field) is comma separated; a list is kept."""
         return [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else v
 
     @field_validator("proxmox_nodes")
@@ -139,6 +148,29 @@ class BackendFields(BaseModel):
             if not PVE_NAME_RE.match(name):
                 raise ValueError(f"{name!r} is not a node name: use letters, digits, '.', '_' and '-' only")
         return list(dict.fromkeys(v))
+
+    @field_validator("proxmox_storages")
+    @classmethod
+    def _storage_names(cls, v: list[str]) -> list[str]:
+        if len(v) > MAX_DATASTORES:
+            raise ValueError(f"at most {MAX_DATASTORES}")
+        for name in v:
+            if not PVE_NAME_RE.match(name):
+                raise ValueError(f"{name!r} is not a storage name: use letters, digits, '.', '_' and '-' only")
+        return list(dict.fromkeys(v))
+
+    @field_validator("vsphere_datastores")
+    @classmethod
+    def _datastore_names(cls, v: list[str]) -> list[str]:
+        if len(v) > MAX_DATASTORES:
+            raise ValueError(f"at most {MAX_DATASTORES}")
+        out = []
+        for name in v:
+            name = _no_control(name).strip()
+            if not name or len(name) > 255:
+                raise ValueError("a datastore name is 1 to 255 characters")
+            out.append(name)
+        return list(dict.fromkeys(out))
 
     @field_validator("proxmox_vlan", mode="before")
     @classmethod
