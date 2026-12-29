@@ -1,4 +1,4 @@
 """vm-portal: self-service VMs on VMware vSphere and Proxmox VE."""
 
 # The release workflow checks that a tag vX.Y.Z matches this; update CHANGELOG.md with it.
-__version__ = "0.2.0"
+__version__ = "0.3.0"
