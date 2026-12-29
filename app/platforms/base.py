@@ -38,6 +38,17 @@ def usable_ipv4(ip) -> str | None:
 
 
 @dataclass
+class Datastore:
+    """A datastore (Proxmox: a storage) a backend may put VM disks on, as the platform reports it now."""
+    name: str
+    free_gb: int
+    capacity_gb: int
+    type: str = ""
+    shared: bool | None = None      # reachable from more than one host or node; None: unknown
+    default: bool = False           # the backend's default (where templates are built)
+
+
+@dataclass
 class VMInfo:
     """A VM or template as the platform reports it."""
     name: str
@@ -175,9 +186,18 @@ class Platform(Protocol):
         """Where within the backend a user may put a new VM (Proxmox: the backend's nodes
         that are online), the default first. Empty or one entry: there's nothing to choose."""
 
-    def tf_placement(self, b, location: str | None = None) -> dict[str, str]:
+    def allowed_datastores(self, b) -> list[str]:
+        """The datastores the backend's settings allow VM disks on: its default first."""
+
+    def datastores(self, b, location: str | None = None, fresh: bool = False) -> list[Datastore]:
+        """The allowed datastores a new VM at this location can use, with their space now
+        (briefly cached unless fresh), in allowed_datastores() order. One that isn't there
+        (or not on that node) is left out."""
+
+    def tf_placement(self, b, location: str | None = None, datastore: str | None = None) -> dict[str, str]:
         """Variables saying where a new VM goes, from the backend's settings (and the
-        location chosen for it, one of locations())."""
+        location and datastore chosen for it, one of locations() and allowed_datastores()).
+        Raises ValueError for a location or datastore the backend doesn't allow."""
 
     async def before_change(self, b, d: Path, log) -> None:
         """Run before planning against an existing VM (resize, destroy): bring its state

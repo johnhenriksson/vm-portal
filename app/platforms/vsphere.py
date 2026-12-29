@@ -22,7 +22,7 @@ from pyVim.connect import Disconnect, SmartConnect
 from pyVmomi import vim, vmodl
 
 from ..config import get_settings
-from .base import CREATED_BY, Autostart, ConsoleTicket, VMInfo, usable_ipv4
+from .base import CREATED_BY, Autostart, ConsoleTicket, Datastore, VMInfo, usable_ipv4
 
 NAME = "vsphere"
 LABEL = "VMware vSphere"
@@ -69,6 +69,7 @@ class _Session:
     si: object | None = None
     rows: tuple[float, list[dict]] | None = None
     isos: tuple[float, tuple, list[str]] | None = None
+    stores: tuple[float, tuple, list[Datastore]] | None = None
     disks: dict[str, tuple[float, int | None]] = field(default_factory=dict)   # template moid -> its disk
 
 
@@ -486,6 +487,49 @@ def inventory(server: str, user: str, password: str, insecure: bool, fresh: bool
     return result
 
 
+def _cluster_stores_locked(b) -> list:
+    """The datastores of the backend's cluster (its datacenter's, if the cluster is gone)."""
+    c = b.cfg
+    content = _connect(b).RetrieveContent()
+    dc = next((d for d in _datacenters(content.rootFolder) if d.name == c.vsphere_datacenter), None)
+    if dc is None:
+        raise LookupError(f"Datacenter {c.vsphere_datacenter!r} not found")
+    view = content.viewManager.CreateContainerView(dc.hostFolder, [vim.ClusterComputeResource], True)
+    try:
+        cluster = next((x for x in view.view if x.name == c.vsphere_cluster), None)
+    finally:
+        view.Destroy()
+    return list(cluster.datastore if cluster else dc.datastore)
+
+
+STORES_SECONDS = 30     # free space shown on the create form; a create asks afresh
+
+
+def allowed_datastores(b) -> list[str]:
+    c = b.cfg
+    return list(dict.fromkeys(n for n in [c.vsphere_datastore, *c.vsphere_datastores] if n))
+
+
+def datastores(b, location: str | None = None, fresh: bool = False) -> list[Datastore]:
+    """The allowed datastores of the backend's cluster that are accessible, with their space.
+    vCenter refreshes a datastore's free space every few minutes, so it's a little behind."""
+    allowed, st = allowed_datastores(b), _session(b)
+    scope = (b.cfg.vsphere_datacenter, b.cfg.vsphere_cluster, tuple(allowed))
+    if not fresh and st.stores and st.stores[1] == scope and time.monotonic() - st.stores[0] < STORES_SECONDS:
+        return st.stores[2]
+    with st.lock:
+        found = {}
+        for ds in _cluster_stores_locked(b):
+            s = ds.summary
+            if s.name in allowed and s.accessible:
+                found[s.name] = Datastore(name=s.name, free_gb=s.freeSpace // 2**30, capacity_gb=s.capacity // 2**30,
+                                          type=s.type or "", shared=bool(getattr(s, "multipleHostAccess", None)),
+                                          default=s.name == b.cfg.vsphere_datastore)
+    out = [found[n] for n in allowed if n in found]
+    st.stores = (time.monotonic(), scope, out)
+    return out
+
+
 def list_isos(b) -> list[str]:
     """ISO files on the backend's cluster's datastores, as "[datastore] path/file.iso"."""
     c, st = b.cfg, _session(b)
@@ -493,16 +537,7 @@ def list_isos(b) -> list[str]:
     if st.isos and st.isos[1] == scope and time.monotonic() - st.isos[0] < 300:
         return st.isos[2]
     with st.lock:
-        content = _connect(b).RetrieveContent()
-        dc = next((d for d in _datacenters(content.rootFolder) if d.name == c.vsphere_datacenter), None)
-        if dc is None:
-            raise LookupError(f"Datacenter {c.vsphere_datacenter!r} not found")
-        view = content.viewManager.CreateContainerView(dc.hostFolder, [vim.ClusterComputeResource], True)
-        try:
-            cluster = next((x for x in view.view if x.name == c.vsphere_cluster), None)
-        finally:
-            view.Destroy()
-        stores = cluster.datastore if cluster else dc.datastore
+        stores = _cluster_stores_locked(b)
         isos = []
         for ds in stores:
             if not ds.summary.accessible:
@@ -586,12 +621,14 @@ async def before_change(b, d, log) -> None:
     return None     # the provider finds a VM by its id wherever vMotion took it
 
 
-def tf_placement(b, location: str | None = None) -> dict[str, str]:
+def tf_placement(b, location: str | None = None, datastore: str | None = None) -> dict[str, str]:
     c = b.cfg
+    if datastore and datastore not in allowed_datastores(b):
+        raise ValueError(f"{b.name} doesn't put VMs on datastore {datastore!r}")
     return {
         "datacenter": c.vsphere_datacenter,
         "cluster": c.vsphere_cluster,
-        "datastore": c.vsphere_datastore,
+        "datastore": datastore or c.vsphere_datastore,
         "network": c.vsphere_network,
         "folder": c.vsphere_folder,
     }

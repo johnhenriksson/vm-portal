@@ -42,6 +42,7 @@ class VMRequest:
     autostart: bool = True                      # start with its host
     backend_id: int | None = None               # the backend it goes on (backends.py)
     location: str | None = None                 # where on the backend (a Proxmox node); None = its default
+    datastore: str | None = None                # the datastore for its disks (resolved, never "auto"); None = default
     # How the guest hands its first-boot result back, when the platform needs the guest's help
     # (Platform.FIRSTBOOT_REPORT: "guestinfo" on vSphere). None: the platform reads it itself.
     firstboot_report: str | None = None
@@ -149,7 +150,7 @@ def vm_dir(name: str) -> Path:
 
 def tfvars(req: VMRequest, b: backends.Backend) -> dict:
     return {
-        **b.platform.tf_placement(b, req.location),
+        **b.platform.tf_placement(b, req.location, req.datastore),
         "template": req.template,
         "name": req.name,
         "cpus": req.cpus,
