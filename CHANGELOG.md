@@ -29,8 +29,12 @@ this version or later only.
 - A VM whose disk was moved (Storage vMotion, Proxmox *Move disk*) is followed
   before a resize or destroy instead of being moved back.
 - The VM page, job log and audit log name the datastore.
-- Not yet tested on real vCenter or Proxmox VE hardware; tested against simulated
-  APIs.
+- Tested on vCenter (one host, four datastores) and a single Proxmox VE 9.2 node
+  (LVM-thin and a shared storage): creating on each datastore, from a template on
+  another one, Automatic, refusals for lack of space, template builds on another
+  datastore, Storage vMotion / *Move disk* followed by a resize and a destroy.
+  Datastores local to one host or node of several have only run against a
+  simulated API so far.
 
 ## [0.2.0] - 2026-12-15
 

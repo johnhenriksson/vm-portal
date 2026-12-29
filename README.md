@@ -286,8 +286,8 @@ could see those log lines. The VM needs no route to the portal. Templates withou
 
 Tested on a single node running Proxmox VE 9.2: template builds of all three
 images, creating VMs with DHCP and static addresses, the console, power, resize,
-autostart, destroy and backups. Clusters with several nodes and VLAN tags have
-only run against a simulated API so far.
+autostart, destroy and backups, and several storages for VM disks. Clusters with
+several nodes and VLAN tags have only run against a simulated API so far.
 
 Add a Proxmox VE backend under **Settings → Backends** (or describe one with
 `PROXMOX_*` in the environment): server, API token, then node, storage for VM
