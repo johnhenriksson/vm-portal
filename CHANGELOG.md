@@ -7,11 +7,25 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
-### Upgrading
+## [0.3.0] - 2026-12-29
 
-Nothing to do. Backups still restore into older versions until you allow a second
-datastore or turn on Automatic on a backend; after that, a backup restores into
-this version or later only.
+More than one datastore per backend, and fifteen security fixes from a full
+security review.
+
+### Upgrading from 0.2.0
+
+Pull the new image and restart; settings carry over. Then:
+
+- **Windows Server on Proxmox VE:** rebuild the template. Templates built with
+  0.2.0 kept their OpenSSH host keys, so every VM cloned from one has the same
+  keys. On those VMs, delete `C:\ProgramData\ssh\ssh_host_*` and restart the
+  `sshd` service to get keys of their own (SSH clients will warn once that the
+  key changed).
+- Backups from 0.2.0 restore into 0.3.0. Backups from 0.3.0 restore into 0.2.0
+  until you allow a second datastore or turn on Automatic on a backend; after
+  that, only into 0.3.0 or later.
+- Re-enabling a disabled admin now asks for your password, like making someone
+  an admin.
 
 ### Datastores
 
@@ -35,6 +49,41 @@ this version or later only.
   datastore, Storage vMotion / *Move disk* followed by a resize and a destroy.
   Datastores local to one host or node of several have only run against a
   simulated API so far.
+- A build refused for lack of space (the space is read again when you press
+  Build) shows the build page again with the reason, instead of an error page.
+
+### Security
+
+Found by a Claude Security review of 0.2.0 and fixed:
+
+- Windows Server templates no longer keep the OpenSSH host keys made during the
+  build, so each clone makes its own (see Upgrading).
+- Proxmox VE: a VM with no recorded VMID was found by name across the cluster,
+  so its owner could power-cycle, resize or open a console on another VM of the
+  same name; portal pages could also show another VM's IP and state. Such a VM
+  now only matches one in the backend's pool that vm-portal created.
+- An IP address reported by a Proxmox guest is checked before it goes into the
+  copyable `ssh user@ip` command.
+- Importing a VM's OpenTofu state checks the resource id OpenTofu acts on, not
+  only the recorded attribute, so a crafted state can't point at another VM.
+- Login limits (per address, per user and name, per user) hold under concurrent
+  attempts, and a full throttle table no longer stalls the portal.
+- Form posts before sign-in have a size limit.
+- Backups: tar headers are size-checked before they're unpacked; a full restore
+  no longer lets the backup choose the server an environment-only secret is sent
+  to; the passphrase label reflects the passphrase that actually decrypted it;
+  before first setup, an anonymous request can't discard a backup someone else
+  has opened to restore.
+- The browser console is closed during a full restore, so a session from before
+  it can't carry over to the restored users.
+- Editing a backend described in the environment no longer copies its
+  environment-only secret into the database and later backups.
+- Re-enabling a disabled admin asks for your password.
+
+### Website
+
+- Windows Server on the website and in the docs, dark-theme screenshots, and a
+  narrated getting-started video.
 
 ## [0.2.0] - 2026-12-15
 
@@ -140,6 +189,7 @@ The first release.
   run.
 - One container, published to `ghcr.io` with a signed build provenance attestation.
 
-[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/johnhenriksson/vm-portal/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/johnhenriksson/vm-portal/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johnhenriksson/vm-portal/releases/tag/v0.1.0
