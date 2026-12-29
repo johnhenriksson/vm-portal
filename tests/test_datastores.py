@@ -1,14 +1,18 @@
 """Several datastores per backend: the backend's default datastore (vsphere_datastore,
 proxmox_storage) plus more that users may put a VM on, and an optional "Automatic" choice."""
 import json
+import re
+from types import SimpleNamespace
 
 import pytest
 
-from app import backends, config, db, users
+from app import backends, config, db, routes_backends, users
 from app.backup import archive, collect, restore
 from app.backup.archive import BackupError
+from app.platforms import proxmox, vsphere
 
 from backup_helpers import vc
+from test_web import add_backend, client, csrf, login, no_env_backend
 
 PASS = "correct horse battery staple"
 
@@ -92,3 +96,160 @@ def test_full_backup_round_trip_keeps_them():
                          **meta)
     with pytest.raises(BackupError, match="not a storage name"):
         restore.plan_full_restore(archive.read(data, PASS))
+
+
+# --- the backend's settings page (step 2) ---------------------------------------------------
+
+
+VC_INV = {"about": "vCenter 9", "datacenters": [{"name": "DC", "folders": [], "clusters": [
+    {"name": "C", "networks": ["N"], "datastores": [
+        {"name": "vsan", "type": "vsan", "free_gb": 600, "capacity_gb": 1000, "allocate": True},
+        {"name": "nfs, old", "type": "NFS", "free_gb": 10, "capacity_gb": 100, "allocate": True},
+        {"name": "ssd-01", "type": "VMFS", "free_gb": 900, "capacity_gb": 1000, "allocate": False}]}]}]}
+
+
+@pytest.fixture
+def vc_ui(monkeypatch):
+    monkeypatch.setattr(vsphere, "inventory", lambda **kw: VC_INV)
+    no_env_backend(monkeypatch)
+    with client() as c:
+        login(c)
+        bid = add_backend(c)
+        token = csrf(c, f"/settings/backends/{bid}")
+        base = {"csrf_token": token, "name": "Lab vCenter", "enabled": "on", "vsphere_server": "vc.lab",
+                "vsphere_user": "u", "vsphere_password": "pw", "vsphere_datacenter": "DC", "vsphere_cluster": "C",
+                "vsphere_datastore": "vsan", "vsphere_network": "N"}
+        yield c, bid, base
+
+
+def test_settings_list_the_clusters_datastores_with_their_space(vc_ui):
+    c, bid, base = vc_ui
+    r = c.post(f"/settings/backends/{bid}/placement", data=base)
+    assert r.status_code == 200
+    html = r.text
+    assert 'name="_shown" value="vsphere_datastores"' in html and 'name="_shown" value="vsphere_datastore_auto"' in html
+    assert re.search(r'value="vsan" checked\s+disabled', html)          # the default: always, not a choice
+    assert "600 GB free of 1,000 GB" in html and "10 GB free of 100 GB, nearly full" in html
+    assert 'style="width: 90%"' in html                                  # nfs, old: 90 % used
+    assert "may not create disks here" in html                           # ssd-01
+    r = c.post(f"/settings/backends/{bid}/placement", data={**base, "_shown": "vsphere_datastores",
+                                                             "vsphere_datastores": ["ssd-01", "gone"]})
+    assert "Not found in cluster C" in r.text and "Datastore &gt; Allocate space" in r.text
+
+
+def test_saving_ticked_datastores(vc_ui):
+    c, bid, base = vc_ui
+    shown = {"_shown": ["vsphere_datastores", "vsphere_datastore_auto"]}
+    r = c.post(f"/settings/backends/{bid}", data={**base, **shown, "vsphere_datastores": ["nfs, old", "ssd-01"],
+                                                  "vsphere_datastore_auto": "on"})
+    assert r.status_code == 200, r.text
+    cfg = backends.get(bid).cfg
+    assert cfg.vsphere_datastores == ["nfs, old", "ssd-01"] and cfg.vsphere_datastore_auto   # a comma is fine here
+    # A form sent before the placement section loaded changes neither.
+    c.post(f"/settings/backends/{bid}", data=base)
+    cfg = backends.get(bid).cfg
+    assert cfg.vsphere_datastores == ["nfs, old", "ssd-01"] and cfg.vsphere_datastore_auto
+    # Nothing ticked: none.
+    c.post(f"/settings/backends/{bid}", data={**base, **shown})
+    cfg = backends.get(bid).cfg
+    assert cfg.vsphere_datastores == [] and not cfg.vsphere_datastore_auto
+    # A forged value is checked like any other.
+    r = c.post(f"/settings/backends/{bid}", data={**base, **shown, "vsphere_datastores": ["bad\nname"]})
+    assert r.status_code == 400 and backends.get(bid).cfg.vsphere_datastores == []
+
+
+def test_environment_datastores_are_shown_not_offered(monkeypatch):
+    monkeypatch.setattr(vsphere, "inventory", lambda **kw: VC_INV)
+    monkeypatch.setenv("VSPHERE_DATASTORES", "ssd-01")
+    config.get_settings.cache_clear()
+    b = vc()
+    with client() as c:
+        login(c)
+        r = c.post(f"/settings/backends/{b.id}/placement", data={"csrf_token": csrf(c, f"/settings/backends/{b.id}")})
+        assert "VSPHERE_DATASTORES" in r.text and 'name="vsphere_datastores"' not in r.text
+        c.post(f"/settings/backends/{b.id}", data={"csrf_token": csrf(c, f"/settings/backends/{b.id}"),
+                                                   "name": b.name, "enabled": "on", "_shown": "vsphere_datastores"})
+    assert backends.get(b.id).cfg.vsphere_datastores == ["ssd-01"]
+
+
+def test_vcenter_says_which_datastores_the_user_may_fill():
+    def ds(moid, name):
+        return SimpleNamespace(_moId=moid, summary=SimpleNamespace(name=name, accessible=True, type="VMFS",
+                                                                   freeSpace=2 * 2**30, capacity=4 * 2**30))
+    a, b_ = ds("datastore-1", "a"), ds("datastore-2", "b")
+    granted = {"datastore-1": True, "datastore-2": False}
+    seen = {}
+
+    def has(entity, sessionId, privId):
+        seen.update(session=sessionId, priv=privId)
+        return [SimpleNamespace(entity=e, privAvailability=[SimpleNamespace(isGranted=granted[e._moId])])
+                for e in entity]
+    content = SimpleNamespace(sessionManager=SimpleNamespace(currentSession=SimpleNamespace(key="s1")),
+                              authorizationManager=SimpleNamespace(HasPrivilegeOnEntities=has))
+    cl = vsphere._cluster(SimpleNamespace(name="C", datastore=[a, b_], network=[]), content)
+    assert [(d["name"], d["allocate"]) for d in cl["datastores"]] == [("a", True), ("b", False)]
+    assert seen == {"session": "s1", "priv": ["Datastore.AllocateSpace"]}
+
+    def old_vcenter(**kw):
+        raise AttributeError("HasPrivilegeOnEntities")
+    content.authorizationManager.HasPrivilegeOnEntities = old_vcenter
+    assert [d["allocate"] for d in vsphere._cluster(SimpleNamespace(name="C", datastore=[a], network=[]),
+                                                    content)["datastores"]] == [None]   # unknown: no warning
+
+
+def test_proxmox_storage_privileges():
+    perms = {"/": {"VM.Audit": 1}, "/storage": {"Datastore.AllocateSpace": 1, "Datastore.Audit": 1},
+             "/storage/backup": {"Datastore.Audit": 1}}
+    assert proxmox.storage_privilege(perms, "ceph", "Datastore.AllocateSpace") is True      # handed down
+    assert proxmox.storage_privilege(perms, "backup", "Datastore.AllocateSpace") is False   # its own ACL
+    assert proxmox.storage_privilege({"/": {"Datastore.AllocateSpace": 0}}, "ceph", "Datastore.AllocateSpace") \
+        is False                                                                             # not propagated
+    assert proxmox.storage_privilege({}, "ceph", "Datastore.AllocateSpace") is False
+    assert proxmox.storage_privilege(None, "ceph", "Datastore.AllocateSpace") is None
+
+
+def _st(name, *, shared=False, content=("images",), free=100, total=200):
+    return {"name": name, "type": "rbd" if shared else "lvmthin", "content": list(content), "free_gb": free,
+            "capacity_gb": total, "shared": shared}
+
+
+PVE_INV = {"nodes": [
+    {"name": "pve1", "online": True, "bridges": ["vmbr0"], "storages": [
+        _st("ceph", shared=True, free=3000, total=5000), _st("local-lvm", free=40), _st("iso", content=("iso",))]},
+    {"name": "pve2", "online": True, "bridges": ["vmbr0"], "storages": [
+        _st("ceph", shared=True, free=3000, total=5000), _st("fast")]},
+    {"name": "pve3", "online": False, "bridges": [], "storages": []}], "pools": [],
+    "permissions": {"/": {"Datastore.AllocateSpace": 1}, "/storage/fast": {"Datastore.Audit": 1}}}
+
+
+def test_proxmox_storages_of_the_nodes_vms_may_go_on():
+    chosen = {"proxmox_node": "pve1", "proxmox_nodes": ["pve2", "pve3"], "proxmox_storage": "ceph",
+              "proxmox_storages": ["local-lvm", "gone"]}
+    rows = {r["name"]: r for r in routes_backends.proxmox_store_rows(PVE_INV, chosen)}
+    assert list(rows) == ["ceph", "local-lvm", "fast", "gone"]                     # never ISO-only storages
+    assert rows["ceph"]["default"] and rows["ceph"]["detail"] == "rbd, shared between nodes"
+    assert rows["local-lvm"]["checked"] and rows["local-lvm"]["detail"] == "lvmthin, on pve1"
+    assert rows["local-lvm"]["note"] == "Not on pve2: VMs there can't use it"
+    assert "may not create disks" in rows["fast"]["note"] and not rows["fast"]["checked"]
+    assert rows["gone"]["missing"] and rows["gone"]["checked"]
+    # Only the backend's node: nothing about other nodes.
+    one = routes_backends.proxmox_store_rows(PVE_INV, {**chosen, "proxmox_nodes": []})
+    assert [(r["name"], r["detail"], r["note"]) for r in one][:2] == [
+        ("ceph", "rbd, shared between nodes", ""), ("local-lvm", "lvmthin", "")]
+    assert routes_backends.proxmox_store_rows(PVE_INV, {**chosen, "proxmox_node": "pve3"}) == []
+
+
+def test_proxmox_warns_about_storages_the_token_may_not_fill():
+    chosen = {"proxmox_node": "pve1", "proxmox_storage": "ceph", "proxmox_iso_storage": "iso",
+              "proxmox_storages": ["fast"]}
+    text = " ".join(routes_backends.proxmox_access({**PVE_INV, "privileges": None}, chosen))
+    assert "may not create disks or files on fast." in text
+    assert "on ceph" not in text
+
+
+def test_space_rows():
+    r = routes_backends.store_row("x", free_gb=10, capacity_gb=100, detail="", checked=False)
+    assert (r["used"], r["full"]) == (90, True)
+    r = routes_backends.store_row("x", free_gb=0, capacity_gb=0, detail="", checked=False)
+    assert (r["used"], r["full"]) == (0, False)
+    assert routes_backends.store_row("x", free_gb=None, capacity_gb=None, detail="", checked=True)["used"] is None

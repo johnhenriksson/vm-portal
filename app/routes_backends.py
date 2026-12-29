@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from . import backends, feedback
 from .auth import require_admin
 from .config import BACKEND_SECRETS, POOL_FIELDS, BackendFields
-from .platforms import PLATFORMS
+from .platforms import PLATFORMS, proxmox
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -57,10 +57,19 @@ def form_changes(b: backends.Backend, form, keys=None) -> dict:
     """The backend's settings in a submitted form (only fields the environment doesn't set)."""
     from .admin import FIELDS
     changes = {}
+    shown = shown_keys(form)
     for key in keys or b.fields:
         if key in b.locked:
             continue
         kind = FIELDS[key].get("type", "text")
+        if key in PLACED_BY_PAGE:
+            # Rendered by the placement section, which loads after the page: absent from a
+            # form sent before it loaded, and then not to be read as "off" or "none".
+            if key not in shown and not isinstance(form.get(key), str):
+                continue
+            if kind == "list" and key in shown:
+                changes[key] = [v.strip() for v in form.getlist(key) if isinstance(v, str) and v.strip()]
+                continue
         if kind == "bool":
             changes[key] = form.get(key) == "on"
             continue
@@ -73,6 +82,59 @@ def form_changes(b: backends.Backend, form, keys=None) -> dict:
         else:
             changes[key] = raw.strip()
     return changes
+
+
+# Settings the placement section shows as checklists or toggles. Each is announced by a
+# hidden "_shown" input when it is on the page, so an unticked one still counts.
+PLACED_BY_PAGE = {"vsphere_datastores", "vsphere_datastore_auto", "proxmox_storages", "proxmox_storage_auto"}
+LIST_KEYS = {"vsphere_datastores", "proxmox_storages"}
+
+
+def shown_keys(form) -> set[str]:
+    getlist = getattr(form, "getlist", None)
+    values = getlist("_shown") if getlist else [form.get("_shown")]
+    return {v for v in values if isinstance(v, str)} & PLACED_BY_PAGE
+
+
+def _names(value) -> list[str]:
+    """A list setting as the form or the settings hold it (comma separated text, or a list)."""
+    if isinstance(value, str):
+        return [x.strip() for x in value.split(",") if x.strip()]
+    return [x for x in value or [] if isinstance(x, str) and x]
+
+
+def usage(free_gb: int, capacity_gb: int) -> int:
+    """Percent used, 0-100 (0 when the capacity is unknown)."""
+    if not capacity_gb:
+        return 0
+    return max(0, min(100, round(100 * (capacity_gb - free_gb) / capacity_gb)))
+
+
+FULL_PERCENT = 85   # from here a datastore shows as nearly full
+
+
+def store_row(name: str, *, free_gb: int | None, capacity_gb: int | None, detail: str, checked: bool,
+              default: bool = False, missing: str = "", note: str = "") -> dict:
+    """One datastore in a list of them (settings checklist, create form): its space and what
+    it is. missing: why it can't be used (it isn't there); note: a caveat."""
+    known = capacity_gb is not None and free_gb is not None
+    used = usage(free_gb, capacity_gb) if known else None
+    return {"name": name, "free_gb": free_gb, "capacity_gb": capacity_gb, "used": used, "detail": detail,
+            "checked": checked, "default": default, "missing": missing, "note": note,
+            "full": used is not None and used >= FULL_PERCENT}
+
+
+def stores_field(b, key: str, rows: list[dict], *, label: str, hint: str, empty: str = "") -> dict:
+    return {"widget": "stores", "key": key, "label": label, "hint": hint,
+            "rows": rows, "locked": key in b.locked, "empty": empty,
+            "value": getattr(b.cfg, key) if key in b.locked else [r["name"] for r in rows if r["checked"] and not r["default"]]}
+
+
+def toggle_field(b, key: str, value) -> dict:
+    f = field_views(b, [key])[0]
+    f["value"] = bool(value) if key not in b.locked else getattr(b.cfg, key)
+    f["shown"] = True
+    return f
 
 
 def _credentials(b: backends.Backend, form) -> dict:
@@ -136,19 +198,50 @@ def vsphere_placement(b, inv: dict, chosen: dict) -> list[dict]:
         if not items:
             return {"empty": f"No {what} found", "hint": f"Cluster {cl['name']} has no {what} this user can see."}
         return {"empty": "Choose…"}
+    ds_val = _auto(chosen["vsphere_datastore"], [d["name"] for d in stores])
+    extra = _names(chosen["vsphere_datastores"])
+    rows = [store_row(d["name"], free_gb=d["free_gb"], capacity_gb=d["capacity_gb"], detail=d["type"],
+                      checked=d["name"] == ds_val or d["name"] in extra, default=d["name"] == ds_val,
+                      note="" if d.get("allocate", True) is not False else
+                      "This user may not create disks here (Datastore > Allocate space)")
+            for d in stores]
+    known = {d["name"] for d in stores}
+    rows += [store_row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
+                       missing=f"Not found in cluster {cl['name']}" if cl else "Not found in vCenter")
+             for n in extra if n not in known and n != ds_val]
     return [
         _select(b, "vsphere_datacenter", dc_val, [(d["name"], d["name"]) for d in dcs], cascade=True),
         _select(b, "vsphere_cluster", cl_val, [(c["name"], c["name"]) for c in clusters], cascade=True,
                 empty="Choose…" if dc else first),
-        _select(b, "vsphere_datastore", _auto(chosen["vsphere_datastore"], [d["name"] for d in stores]),
-                [(d["name"], d["name"]) for d in stores], **none(stores, "datastore"),
+        _select(b, "vsphere_datastore", ds_val,
+                [(d["name"], d["name"]) for d in stores], **none(stores, "datastore"), cascade=True,
                 details={d["name"]: f"{d['free_gb']:,} GB free of {d['capacity_gb']:,} GB ({d['type']})"
                          for d in stores}),
         _select(b, "vsphere_network", _auto(chosen["vsphere_network"], nets), [(n, n) for n in nets],
                 **none(nets, "network")),
         _select(b, "vsphere_folder", chosen["vsphere_folder"], [(f, f) for f in (dc["folders"] if dc else [])],
                 optional=True, empty="(datacenter root)"),
+        stores_field(b, "vsphere_datastores", rows if cl else [], label="Datastores for VMs",
+                     hint="Users choose from the ticked ones when they create a VM. Templates are built on the "
+                          "default.",
+                     empty="Choose a cluster first" if not cl else "This cluster has no datastore this user can see"),
+        toggle_field(b, "vsphere_datastore_auto", chosen["vsphere_datastore_auto"]),
     ]
+
+
+def vsphere_warnings(inv: dict, chosen: dict) -> list[str]:
+    """Datastores chosen for VMs that the vCenter user may not create disks on."""
+    dc = next((d for d in inv["datacenters"] if d["name"] == chosen.get("vsphere_datacenter")), None)
+    cl = next((c for c in (dc["clusters"] if dc else []) if c["name"] == chosen.get("vsphere_cluster")), None)
+    if cl is None:
+        return []
+    wanted = list(dict.fromkeys([chosen.get("vsphere_datastore") or "", *_names(chosen.get("vsphere_datastores"))]))
+    denied = [d["name"] for d in cl["datastores"] if d["name"] in wanted and d.get("allocate") is False]
+    if not denied:
+        return []
+    return [f"The vCenter user may not create disks on {', '.join(denied)}. Give its role the privilege "
+            "Datastore > Allocate space on " + ("that datastore" if len(denied) == 1 else "those datastores")
+            + ", or VMs and builds there will fail."]
 
 
 def proxmox_placement(b, inv: dict, chosen: dict) -> list[dict]:
@@ -209,8 +302,55 @@ def proxmox_placement(b, inv: dict, chosen: dict) -> list[dict]:
         _select(b, "proxmox_pool", chosen["proxmox_pool"], [(p, p) for p in inv["pools"]], optional=True,
                 empty="(none)"),
         text("proxmox_vlan"),
-        text("proxmox_nodes", nodes_hint),
+        {**text("proxmox_nodes", nodes_hint), "cascade": f"/settings/backends/{b.id}/placement"},
+        stores_field(b, "proxmox_storages", proxmox_store_rows(inv, {**chosen, "proxmox_node": node_val,
+                                                                     "proxmox_storage": disk_val}),
+                     label="Storages for VM disks",
+                     hint="Users choose from the ticked ones when they create a VM, among those on the VM's "
+                          "node. Templates are built on the default.",
+                     empty="Choose a node first" if not node else "No storage for VM disks found"),
+        toggle_field(b, "proxmox_storage_auto", chosen["proxmox_storage_auto"]),
     ]
+
+
+def proxmox_store_rows(inv: dict, chosen: dict) -> list[dict]:
+    """The disk storages of the nodes VMs may go on (the backend's node and its more nodes
+    that are online), each once, with the nodes that have it."""
+    node_val = chosen.get("proxmox_node") or ""
+    online = {n["name"]: n for n in inv["nodes"] if n["online"]}
+    if node_val not in online:
+        return []
+    allowed = [n for n in dict.fromkeys([node_val, *_names(chosen.get("proxmox_nodes"))]) if n in online]
+    default, extra = chosen.get("proxmox_storage") or "", _names(chosen.get("proxmox_storages"))
+    perms = inv.get("permissions")
+    seen: dict[str, dict] = {}
+    on: dict[str, list[str]] = {}
+    for name in allowed:        # the backend's node first: its numbers are the ones shown
+        for st in online[name]["storages"]:
+            if "images" in st["content"]:
+                seen.setdefault(st["name"], st)
+                on.setdefault(st["name"], []).append(name)
+    rows = []
+    for name, st in seen.items():
+        kind = f"{st['type']}, shared between nodes" if st["shared"] else st["type"]
+        where = on[name]
+        if not st["shared"] and len(allowed) > 1:
+            kind += f", on {_and(where)}" if len(where) < len(allowed) else ", local to each node"
+        note = ""
+        if proxmox.storage_privilege(perms, name, "Datastore.AllocateSpace") is False:
+            note = "The API token may not create disks here (Datastore.AllocateSpace)"
+        elif not st["shared"] and len(where) < len(allowed):
+            note = f"Not on {_and([n for n in allowed if n not in where])}: VMs there can't use it"
+        rows.append(store_row(name, free_gb=st["free_gb"], capacity_gb=st["capacity_gb"], detail=kind,
+                              checked=name == default or name in extra, default=name == default, note=note))
+    rows += [store_row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
+                       missing="Not found on the nodes VMs may go on")
+             for n in extra if n not in seen and n != default]
+    return rows
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def proxmox_access(inv: dict, chosen: dict) -> list[str]:
@@ -239,6 +379,13 @@ def proxmox_access(inv: dict, chosen: dict) -> list[str]:
             if not any(content in st["content"] for st in stores):
                 out.append(f"No storage on node {node['name']} takes {what}. Turn that content on for a storage "
                            "under Datacenter > Storage.")
+    perms = inv.get("permissions")
+    wanted = list(dict.fromkeys([chosen.get("proxmox_storage") or "", chosen.get("proxmox_iso_storage") or "",
+                                 *_names(chosen.get("proxmox_storages"))]))
+    denied = [n for n in wanted if n and proxmox.storage_privilege(perms, n, "Datastore.AllocateSpace") is False]
+    if denied:
+        out.append("The API token may not create disks or files on " + _and(denied) + ". Give it Datastore."
+                   "AllocateSpace on /storage (or on each of them) under Datacenter > Permissions.")
     if not node["bridges"]:
         seen = ", ".join(node.get("interfaces") or [])
         out.append(f"Node {node['name']} has no network bridge the token can see"
@@ -391,6 +538,9 @@ async def backend_placement(request: Request, backend_id: int, user: dict = Depe
     form = await request.form()
     chosen = {k: (form.get(k) if k not in b.locked and isinstance(form.get(k), str) else getattr(b.cfg, k))
               for k in pf.PLACEMENT}
+    for k in shown_keys(form) & set(pf.PLACEMENT) - b.locked:     # checklists and toggles on the page
+        chosen[k] = [v for v in form.getlist(k) if isinstance(v, str) and v] if k in LIST_KEYS \
+            else form.get(k) == "on"
     for k in DEPENDENTS.get(request.headers.get("HX-Trigger-Name", ""), []):
         if k not in b.locked:
             chosen[k] = ""
@@ -411,8 +561,11 @@ async def backend_placement(request: Request, backend_id: int, user: dict = Depe
         for f in fields:
             v = chosen[f["key"]]
             f["value"] = ", ".join(v) if isinstance(v, list) else v
+            if f["type"] == "bool" and f["key"] in PLACED_BY_PAGE:
+                f["shown"] = True       # so that unticking it counts
         return render(request, "_placement.html", error_text=text, fields=fields, **ctx)
     selects = view(b, inv, chosen)
     picked = {**chosen, **{f["key"]: f["value"] for f in selects if "options" in f}}   # with the auto-chosen ones
-    warnings = proxmox_access(inv, picked) + proxmox_warnings(inv, picked) if b.type == "proxmox" else []
+    warnings = proxmox_access(inv, picked) + proxmox_warnings(inv, picked) if b.type == "proxmox" \
+        else vsphere_warnings(inv, picked)
     return render(request, "_placement.html", about=inv["about"], selects=selects, warnings=warnings, **ctx)

@@ -569,6 +569,22 @@ def missing_privileges(privileges: list[str] | None) -> list[str]:
     return missing
 
 
+def storage_privilege(perms: dict | None, storage: str, privilege: str) -> bool | None:
+    """Whether the token has a privilege on one storage, from GET /access/permissions
+    ({path: {privilege: propagate}}): the storage's own path when Proxmox lists it, else the
+    nearest parent that hands its privileges down. None when that's unknown."""
+    if not isinstance(perms, dict):
+        return None
+    path = f"/storage/{storage}"
+    if isinstance(perms.get(path), dict):
+        return privilege in perms[path]
+    for parent in ("/storage", "/"):
+        on = perms.get(parent)
+        if isinstance(on, dict):
+            return bool(on.get(privilege))      # 1: handed down; 0: only on that path itself
+    return False
+
+
 def inventory(server: str, token_id: str, token_secret: str, fingerprint: str, fresh: bool = False) -> dict:
     """The cluster's nodes with their storages and bridges, and its resource pools.
 
@@ -613,7 +629,7 @@ def inventory(server: str, token_id: str, token_secret: str, fingerprint: str, f
         perms = request(c, "GET", ("access", "permissions")) or {}
         privileges = sorted({p for on_path in perms.values() for p, on in on_path.items() if on is not None})
     except (ApiError, AttributeError):
-        privileges = None       # unknown
+        perms, privileges = None, None       # unknown
     certificate_problem = None
     if fingerprint:     # without a pin the system's CA check (hostname included) already passed above
         host, port = _host_port(server)
@@ -621,6 +637,7 @@ def inventory(server: str, token_id: str, token_secret: str, fingerprint: str, f
         certificate_problem = address_problem(pem, host) if pem else None
     result = {"about": f"Proxmox VE {version.get('version', '?')}", "nodes": nodes, "pools": pools,
               "privileges": privileges, "missing_privileges": missing_privileges(privileges),
+              "permissions": perms if isinstance(perms, dict) else None,
               "certificate_problem": certificate_problem}
     if len(_inv_cache) > 20:
         _inv_cache.clear()

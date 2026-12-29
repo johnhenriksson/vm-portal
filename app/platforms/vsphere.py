@@ -419,13 +419,32 @@ def _vm_folders(content, dc) -> list[str]:
         view.Destroy()
 
 
-def _cluster(c) -> dict:
+def _can_allocate(content, stores: list) -> dict:
+    """{datastore name: whether this session may create disks on it}; empty when vCenter
+    can't say (HasPrivilegeOnEntities is vSphere 6.5 and later)."""
+    if not stores:
+        return {}
+    try:
+        session = content.sessionManager.currentSession.key
+        answer = content.authorizationManager.HasPrivilegeOnEntities(
+            entity=stores, sessionId=session, privId=["Datastore.AllocateSpace"])
+        by_id = {getattr(d, "_moId", id(d)): d.summary.name for d in stores}
+        return {by_id[getattr(r.entity, "_moId", id(r.entity))]: all(p.isGranted for p in r.privAvailability)
+                for r in answer if getattr(r.entity, "_moId", id(r.entity)) in by_id}
+    except Exception:  # noqa: BLE001 - only a hint on the settings page
+        log.debug("Couldn't check datastore privileges", exc_info=True)
+        return {}
+
+
+def _cluster(c, content=None) -> dict:
     datastores = []
-    for d in c.datastore:
+    usable = [d for d in c.datastore if d.summary.accessible]
+    allowed = _can_allocate(content, usable) if content is not None else {}
+    for d in usable:
         s = d.summary
-        if s.accessible:
-            datastores.append({"name": s.name, "type": s.type,
-                               "free_gb": s.freeSpace // 2**30, "capacity_gb": s.capacity // 2**30})
+        datastores.append({"name": s.name, "type": s.type,
+                           "free_gb": s.freeSpace // 2**30, "capacity_gb": s.capacity // 2**30,
+                           "allocate": allowed.get(s.name)})
     networks = set()
     for n in c.network:
         if isinstance(n, vim.dvs.DistributedVirtualPortgroup) and n.config.uplink:
@@ -453,7 +472,7 @@ def inventory(server: str, user: str, password: str, insecure: bool, fresh: bool
         for dc in _datacenters(content.rootFolder):
             view = content.viewManager.CreateContainerView(dc.hostFolder, [vim.ClusterComputeResource], True)
             try:
-                clusters = [_cluster(c) for c in view.view]
+                clusters = [_cluster(c, content) for c in view.view]
             finally:
                 view.Destroy()
             dcs.append({"name": dc.name, "clusters": sorted(clusters, key=lambda c: c["name"].lower()),
