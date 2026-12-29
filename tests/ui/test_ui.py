@@ -178,3 +178,36 @@ def test_pages_fit_a_phone(page, b):
             if box(s)["x"] + box(s)["width"] > 391:
                 problems.append(f"a dropdown on {path} runs off the screen")
     assert not problems, problems
+
+
+def test_create_form_offers_the_datastores_that_have_room(page, cluster, pve):
+    """Automatic first; a storage without room for the disk is greyed out with the reason;
+    another node brings its own storages, and the choice stays where it can."""
+    from app import backends
+
+    def st(name, free, total, shared=0):
+        return {"storage": name, "type": "rbd" if shared else "lvmthin", "content": "images", "avail": free * GB,
+                "total": total * GB, "active": 1, "enabled": 1, "shared": shared}
+    pve.api["GET /nodes/pve1/storage"].append(st("ceph", 3000, 5000, shared=1))
+    pve.api["GET /nodes/pve2/storage"] = [st("ceph", 3000, 5000, shared=1), st("fast2", 20, 100)]
+    backends.update(cluster, {"proxmox_storages": ["ceph", "fast2"], "proxmox_storage_auto": True}, "t")
+    page.goto(f"/vms/new?backend={cluster.id}")
+    rows = page.locator("#store-picker .store-name")
+    expect(rows).to_have_text(["Automatic", "local-lvm", "ceph"])         # fast2 isn't on pve1
+    expect(page.locator("#store-picker input[value=auto]")).to_be_checked()
+
+    page.locator("#store-picker label", has_text="ceph").click()
+    expect(page.locator("[data-sum=datastore]")).to_have_text("ceph")
+    page.locator("details.custom-size summary").click()
+    page.fill("#disk_gb", "250")
+    page.dispatch_event("#disk_gb", "input")
+    lvm = page.locator("#store-picker .store", has_text="local-lvm")
+    expect(lvm.locator("input")).to_be_disabled()                         # 200 GB free, 20 to spare
+    expect(lvm.locator("[data-room-hint]")).to_have_text("Room for a disk of 180 GB at most")
+    expect(page.locator("#store-picker input[value=ceph]")).to_be_checked()
+
+    page.select_option("select[name=location]", "pve2")
+    expect(rows).to_have_text(["Automatic", "ceph", "fast2"])
+    expect(page.locator("#store-picker input[value=ceph]")).to_be_checked()   # kept: it's on pve2 too
+    expect(page.locator("#store-picker input[value=fast2]")).to_be_disabled()
+    expect(page.locator("#store-picker legend")).to_have_class(re.compile("sr-only"))

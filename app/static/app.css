@@ -657,6 +657,8 @@ details.menu > summary:focus-visible { outline: 2px solid var(--blue); outline-o
    A list of datastores with their space: settings tick the ones VMs may use, the create
    form picks one. The chosen rows get the 3 px blue accent; the bar turns amber, with the
    words "nearly full", from 85 % used. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 fieldset.store-field { border: 0; padding: 0; margin: 0 0 1.25rem; min-width: 0; }
 fieldset.store-field > legend { padding: 0; }
 .store-list { list-style: none; margin: 0; padding: 0; background: var(--surface);
@@ -682,7 +684,7 @@ fieldset.store-field > legend { padding: 0; }
 .store-meter.full > span { background: var(--amber); }
 .store-space:has(.full) .store-free { color: var(--amber); }
 .store > .hint { margin: -.35rem .9rem .6rem calc(.9rem + 16px + 1rem); }
-.store.is-missing .store-name { color: var(--muted); }
+.store.is-missing .store-name, .store:has(input[name=datastore]:disabled) .store-name { color: var(--muted); }
 .store-locked { margin: 0; color: var(--navy); }
 @media (max-width: 760px) {
   .store > label { grid-template-columns: auto minmax(0, 1fr); }

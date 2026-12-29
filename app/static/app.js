@@ -175,8 +175,36 @@
       el.querySelector("[data-value]").textContent = fmt[name](input.value);
     };
 
+    // Datastores: one without room for the disk can't be chosen; the row says why. If the
+    // chosen one runs out of room, the first that has room (Automatic, when offered) is.
+    const fitStores = () => {
+      const picker = $("[data-store-picker]");
+      if (!picker) return;
+      const disk = +$("#disk_gb").value || 0;
+      const radios = [...picker.querySelectorAll("input[name=datastore][data-room]")];
+      radios.forEach((r) => {
+        if (r.hasAttribute("data-unusable")) return;
+        const room = +r.dataset.room, off = disk > room;
+        r.disabled = off;
+        const hint = r.closest(".store")?.querySelector("[data-room-hint]");
+        if (hint) {
+          hint.hidden = !off;
+          hint.textContent = !off ? "" : room > 0 ? `Room for a disk of ${room} GB at most` : "Too full for a new disk";
+        }
+      });
+      const picked = radios.find((r) => r.checked);
+      if (!picked || picked.disabled) {
+        const next = radios.find((r) => !r.disabled);
+        if (picked) picked.checked = false;
+        if (next) next.checked = true;
+      }
+    };
+
     const summary = () => {
+      fitStores();
       const set = (k, v) => ($(`[data-sum=${k}]`).textContent = v || "–");
+      const store = $("[data-store-picker] input[name=datastore]:checked");
+      if ($("[data-sum=datastore]")) set("datastore", store?.closest("label").querySelector(".store-name").textContent);
       set("name", $("#name").value);
       set("template", $("input[name=template]:checked")?.value);
       set("size", `${$("#cpus").value} vCPU / ${+($("#memory_mb").value / 1024).toFixed(1)} GB / ${$("#disk_gb").value} GB`);

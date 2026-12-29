@@ -1,0 +1,6 @@
+{#- The create form's datastore list (main.store_picker); reloaded when the node changes. -#}
+{% from "_fields.html" import stores %}
+<div id="store-picker" data-store-picker data-noun="{{ picker.noun | lower }}">
+  {% if picker.error %}<div class="alert warn">Couldn't read the free space: {{ picker.error }}</div>{% endif %}
+  {{ stores(picker.field, kind="radio") }}
+</div>

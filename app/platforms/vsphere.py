@@ -43,6 +43,8 @@ REQUIRED = ("vsphere_server", "vsphere_user", "vsphere_password", "vsphere_datac
 # Packer builds use this source type (see images/README.md).
 PACKER_SOURCE = "vsphere-iso"
 LOCATION_LABEL = ""                 # DRS (or the cluster) places a VM; there's nothing to choose
+DATASTORE_LABEL = "Datastore"
+DATASTORE_AUTO = "vsphere_datastore_auto"
 log = logging.getLogger(__name__)
 
 PROPS = [

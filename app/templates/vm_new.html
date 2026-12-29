@@ -75,7 +75,9 @@
   <section class="create-section" id="sec-location">
     <h2>Choose a {{ backend.platform.LOCATION_LABEL | lower }}</h2>
     <label class="field field-narrow"><span class="label">{{ backend.platform.LOCATION_LABEL }}</span>
-      <select name="location">
+      <select name="location" {% if picker %}hx-get="/vms/new/datastores" hx-target="#store-picker" hx-swap="outerHTML"
+              hx-include="#disk_gb, #store-picker input[name=datastore]:checked"
+              hx-vals='{"backend": "{{ backend.id }}"}'{% endif %}>
         {% for l in locations %}<option value="{{ l }}" {% if l == form.location %}selected{% endif %}>{{ l }}{% if loop.first %} (default){% endif %}</option>{% endfor %}
       </select>
       <span class="hint">Which {{ backend.platform.LOCATION_LABEL | lower }} of {{ backend.name }} the VM is created on.</span></label>
@@ -101,6 +103,14 @@
       </div>
     </details>
   </section>
+
+  {% if picker %}
+  <section class="create-section" id="sec-datastore">
+    <h2>Choose a {{ picker.noun | lower }}</h2>
+    <p class="desc">Where the VM's disk is stored{% if locations %} on the chosen {{ backend.platform.LOCATION_LABEL | lower }}{% endif %}.</p>
+    {% include "_store_picker.html" %}
+  </section>
+  {% endif %}
 
   <section class="create-section" id="sec-network">
     <h2>Network</h2>
@@ -193,6 +203,7 @@
     <div class="line"><span>Hostname</span><span data-sum="name">–</span></div>
     <div class="line"><span>Image</span><span data-sum="template">–</span></div>
     <div class="line"><span>Size</span><span data-sum="size">–</span></div>
+    {% if picker %}<div class="line"><span>{{ picker.noun }}</span><span data-sum="datastore">–</span></div>{% endif %}
     <div class="line"><span>Network</span><span data-sum="net">–</span></div>
     <div class="line"><span>Console login</span><span data-sum="console">–</span></div>
     <div class="total"><button type="submit" class="btn-block">Create VM</button></div>
