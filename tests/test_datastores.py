@@ -547,6 +547,19 @@ def test_a_build_goes_where_it_was_asked(builds):
     assert len(builds.started) == 2
 
 
+def test_a_refused_build_comes_back_to_the_build_page(builds):
+    """The space is read again on Build: a datastore that filled up since the page was
+    loaded shows the page again, with why and the space as it is now."""
+    c, tok = builds.c, csrf(builds.c, "/images/defs/ubuntu-26.04")
+    builds.space["nfs-1"] = (60, 1000)
+    r = c.post("/images/defs/ubuntu-26.04/build", data={"csrf_token": tok, "backend_id": builds.b.id,
+                                                         "datastore": "nfs-1"})
+    assert r.status_code == 400 and 'role="alert"' in r.text and "too little for a 25 GB disk" in r.text
+    assert "Choose a datastore" in r.text and 'action="/images/defs/ubuntu-26.04/build"' in r.text
+    assert re.search(r'value="nfs-1"\s+disabled', r.text)              # now too full to choose
+    assert f'name="backend_id" value="{builds.b.id}"' in r.text and builds.started == []
+
+
 def test_one_datastore_builds_as_before(builds):
     backends.update(builds.b, {"vsphere_datastores": []}, "t")
     c, tok = builds.c, csrf(builds.c, "/images/defs/ubuntu-26.04")
