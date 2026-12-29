@@ -7,6 +7,31 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
+### Upgrading
+
+Nothing to do. Backups still restore into older versions until you allow a second
+datastore or turn on Automatic on a backend; after that, a backup restores into
+this version or later only.
+
+### Datastores
+
+- A backend can allow more than one datastore (Proxmox VE: storage for VM disks).
+  The admin ticks them on the backend's page, which shows each one's free space
+  and warns when the account may not create disks there. See
+  [Datastores](README.md#datastores).
+- Create VM asks which datastore when there's a choice, with free space, and
+  greys out those without room for the disk. *Automatic* (per backend, optional)
+  picks the one with the most free space.
+- Every create now checks the datastore's free space first: the disk plus 5 GB or
+  5 % to spare. Before, a full datastore showed up as a failed or frozen clone.
+- Template builds can go on another allowed datastore; the templates list shows
+  where each template is.
+- A VM whose disk was moved (Storage vMotion, Proxmox *Move disk*) is followed
+  before a resize or destroy instead of being moved back.
+- The VM page, job log and audit log name the datastore.
+- Not yet tested on real vCenter or Proxmox VE hardware; tested against simulated
+  APIs.
+
 ## [0.2.0] - 2026-12-15
 
 Windows Server on Proxmox VE, a dark theme, and a portal that stays quick when a

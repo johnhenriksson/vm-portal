@@ -561,3 +561,16 @@ def test_templates_say_which_datastore_they_are_on(pve_backend):
     assert t.datastore == "local-lvm"                                   # scsi0 local-lvm:base-100-disk-0
     assert vsphere._datastore_of("[nfs, old] t/t.vmx") == "nfs, old"
     assert vsphere._datastore_of(None) is None and vsphere._datastore_of("t.vmx") is None
+
+
+def test_the_vm_page_names_its_datastore(data_dir, monkeypatch):
+    from backup_helpers import make_vm
+    monkeypatch.setattr(vsphere, "vms_by_name", lambda b, fresh=False: {})
+    d = make_vm()
+    (d / "terraform.tfvars.json").write_text(json.dumps({"datastore": "ssd-01"}))
+    with client() as c:
+        login(c, "alice", "correct horse battery")                     # the VM's owner
+        page = c.get("/vms/web-01").text
+    assert re.search(r"<dt>Datastore</dt><dd>ssd-01</dd>", page)
+    (d / "terraform.tfvars.json").write_text("[]")
+    assert provision.recorded_datastore("web-01") is None
