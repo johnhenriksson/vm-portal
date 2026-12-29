@@ -430,3 +430,66 @@ def test_rules():
     assert datastores.warning(Datastore("c", free_gb=500, capacity_gb=1000), 60) == ""
     tie = [Datastore("x", 500, 1000, default=True), Datastore("y", 500, 1000)]
     assert datastores.most_free(tie, 10).name == "x"
+
+
+# --- a disk moved after the VM was created (step 5) -------------------------------------------
+
+class Log:
+    text = ""
+
+    def step(self, t):
+        self.text += t + "\n"
+
+    def write(self, t):
+        self.text += t
+
+
+def workspace(data_dir, state: dict, tfvars: dict):
+    d = data_dir / "vms" / "web-01"
+    d.mkdir(parents=True)
+    (d / "terraform.tfstate").write_text(json.dumps(state))
+    (d / "terraform.tfvars.json").write_text(json.dumps(tfvars))
+    return d
+
+
+async def test_proxmox_follows_a_moved_disk(pve, pve_backend, data_dir):
+    from test_proxmox import state_on
+    d = workspace(data_dir, state_on("pve1"), {"node": "pve1", "datastore": "local-lvm", "name": "web-01"})
+    pve.api["GET /nodes/pve1/qemu/101/config"]["scsi0"] = "ceph:vm-101-disk-0,iothread=1,size=40G"
+    log = Log()
+    await proxmox.before_change(pve_backend, d, log)
+    assert json.loads((d / "terraform.tfvars.json").read_text())["datastore"] == "ceph"
+    assert "on storage ceph now (it was created on local-lvm)" in log.text
+    log = Log()
+    await proxmox.before_change(pve_backend, d, log)                       # nothing moved since
+    assert log.text == ""
+    assert proxmox.disk_storage({"scsi0": "../x:vm-1"}) is None
+    assert proxmox.disk_storage({"scsi0": "/dev/sdb,size=40G"}) is None
+    assert proxmox.disk_storage({}) is None
+
+
+async def test_vcenter_follows_a_storage_vmotion(monkeypatch, data_dir):
+    b = vc()
+    state = {"version": 4, "resources": [{"mode": "managed", "type": "vsphere_virtual_machine", "name": "this",
+                                          "instances": [{"attributes": {"moid": "vm-42"}}]}]}
+    d = workspace(data_dir, state, {"datastore": "DS", "name": "web-01"})
+    where = {"vm-42": "ssd 01"}
+    monkeypatch.setattr(vsphere, "vm_datastore", lambda b, moid: where.get(moid))
+    log = Log()
+    await vsphere.before_change(b, d, log)
+    assert json.loads((d / "terraform.tfvars.json").read_text()) == {"datastore": "ssd 01", "name": "web-01"}
+    assert "on datastore ssd 01 now (it was created on DS)" in log.text
+    where.clear()                                                            # gone: left for the plan
+    await vsphere.before_change(b, d, Log())
+    assert json.loads((d / "terraform.tfvars.json").read_text())["datastore"] == "ssd 01"
+
+
+def test_vcenter_reads_the_datastore_from_the_vmx_path(monkeypatch):
+    b = vc()
+    files = SimpleNamespace(vmPathName="[nfs, old] web-01/web-01.vmx")
+    monkeypatch.setattr(vsphere, "_connect", lambda b: SimpleNamespace(_stub=None))
+    monkeypatch.setattr(vsphere.vim, "VirtualMachine",
+                        lambda moid, stub: SimpleNamespace(config=SimpleNamespace(files=files)))
+    assert vsphere.vm_datastore(b, "vm-1") == "nfs, old"
+    files.vmPathName = "web-01.vmx"
+    assert vsphere.vm_datastore(b, "vm-1") is None
