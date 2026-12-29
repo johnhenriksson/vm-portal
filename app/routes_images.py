@@ -143,22 +143,30 @@ async def build_picker(b, disk_gb: int, choice: str = "") -> dict:
                       "hint": f"Not available now: {', '.join(missing)}." if missing and not err else ""}}
 
 
-@router.get("/images/defs/{image_id}/build")
-async def image_build_page(request: Request, image_id: str, backend: str = ""):
-    """Where to build: the backend, and on it the datastore (when it allows more than one)."""
-    img = _image_or_404(image_id)
-    if not img.usable:
-        raise HTTPException(400, img.error)
+async def build_page(request: Request, img, backend: str = "", *, choice: str = "", error: str | None = None,
+                     status_code: int = 200):
+    """Where to build: the backend, and on it the datastore (when it allows more than one).
+    Also after a refused build, with why, and the backend and datastore that were chosen."""
     cfg = images.config(img)
     ready = [t for t in _targets(img, cfg) if not t["problems"] and not t["building"]]
     if not ready:
+        if error:
+            return feedback.redirect(request, f"/images/defs/{img.id}", error=error)
         return RedirectResponse(f"/images/defs/{img.id}", status_code=303)
     target = next((t for t in ready if str(t["backend"].id) == backend), ready[0])
     b = target["backend"]
     disk = build_disk_gb(cfg)
-    picker = await build_picker(b, disk) if target["pick"] else None
-    return render(request, "image_build.html", img=img, cfg=cfg, ready=ready, backend=b, picker=picker,
-                  disk_gb=disk)
+    picker = await build_picker(b, disk, choice) if target["pick"] else None
+    return render(request, "image_build.html", status_code=status_code, img=img, cfg=cfg, ready=ready,
+                  backend=b, picker=picker, disk_gb=disk, error=error)
+
+
+@router.get("/images/defs/{image_id}/build")
+async def image_build_page(request: Request, image_id: str, backend: str = ""):
+    img = _image_or_404(image_id)
+    if not img.usable:
+        raise HTTPException(400, img.error)
+    return await build_page(request, img, backend)
 
 
 @router.post("/images/templates/{backend_id}/{name}/delete")
@@ -265,16 +273,17 @@ async def image_build(request: Request, image_id: str, user: dict = Depends(requ
     if datastore and len(datastore) > 255:
         raise HTTPException(400, "Unknown datastore")
     if datastore or len(b.platform.allowed_datastores(b)) > 1:
-        # Where the template goes, with its free space now.
+        # Where the template goes, with its free space now: it may have filled up since the
+        # page was loaded. A refusal shows the page again, with the free space as it is now.
         stores, err = await on_backend(b, b.platform.datastores, None, True)
-        if err:
-            raise HTTPException(400, err)
         noun = b.platform.DATASTORE_LABEL.lower()
         try:
+            if err:
+                raise ValueError(f"Couldn't read the free space: {err}")
             datastore = datastores.choose(stores, datastore or "", build_disk_gb(images.config(img)), noun=noun,
                                           default=b.platform.allowed_datastores(b)[0]).name
         except ValueError as e:
-            raise HTTPException(400, str(e)) from None
+            return await build_page(request, img, str(b.id), choice=datastore or "", error=str(e), status_code=400)
     job_id = packer.start_build(img, b, user_id=user["id"], datastore=datastore)
     _audit(request, user, "image.build", f"{img.id} on {b.name}" + (f" ({datastore})" if datastore else ""))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
