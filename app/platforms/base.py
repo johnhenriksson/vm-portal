@@ -63,6 +63,7 @@ class VMInfo:
     host: str | None = None          # the host (node) it's on now, where the list says
     booted: datetime | None = None   # when the guest last (re)booted, where the platform says
     disk_gb: int | None = None       # a template's boot disk (a clone's can't be smaller); None: unknown
+    datastore: str | None = None     # where a template is stored, where cheap to know
 
     @property
     def age_days(self) -> int | None:
@@ -225,8 +226,9 @@ class Platform(Protocol):
         """Run after the VM was destroyed (e.g. remove what before_create left)."""
 
     # --- Packer ------------------------------------------------------------------------
-    def packer_vars(self, b) -> dict[str, str]:
-        """PKR_VAR_* (and other environment) with connection and placement, for a build."""
+    def packer_vars(self, b, datastore: str | None = None) -> dict[str, str]:
+        """PKR_VAR_* (and other environment) with connection and placement, for a build;
+        the template goes on this datastore (one of allowed_datastores(); None: the default)."""
 
     def api_host(self, b) -> str:
         """The API server's host name, to find the address build VMs reach the portal at."""

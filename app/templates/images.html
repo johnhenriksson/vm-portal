@@ -112,7 +112,9 @@
       {% for t in g.templates %}
         <tr>
           <td><div class="name-cell">{{ os_icon(g.image.manifest.os.distro if g.image else "") }}
-            {{ link(links.image(g.image.id if g.image else None), t.name, "title") }}</div></td>
+            <div>{{ link(links.image(g.image.id if g.image else None), t.name, "title") }}
+            {% set tb = backends.get(t.backend) %}
+            {% if t.datastore and tb and tb.platform.allowed_datastores(tb) | length > 1 %}<span class="meta" style="display:block">On {{ tb.platform.DATASTORE_LABEL | lower }} {{ t.datastore }}</span>{% endif %}</div></div></td>
           {% if backend_count > 1 %}<td>{{ t.backend }}</td>{% endif %}
           <td class="wide-only">{{ t.created.strftime("%Y-%m-%d %H:%M") if t.created else "–" }}</td>
           <td>{{ age(t, settings.template_max_age_days) }}</td>

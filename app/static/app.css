@@ -690,3 +690,4 @@ fieldset.store-field > legend { padding: 0; }
   .store > label { grid-template-columns: auto minmax(0, 1fr); }
   .store-space { grid-column: 2; text-align: left; }
 }
+.build-where { max-width: 48rem; }

@@ -89,7 +89,8 @@ def http_ip(b) -> str:
         return ""  # let Packer choose
 
 
-def packer_env(img: images.ImageDef, cfg: images.ImageConfig, template_name: str, b) -> dict[str, str]:
+def packer_env(img: images.ImageDef, cfg: images.ImageConfig, template_name: str, b,
+               datastore: str | None = None) -> dict[str, str]:
     """PKR_VAR_* for a build on this backend: its connection and placement, the portal's
     standard variables and the image's parameters.
 
@@ -97,7 +98,7 @@ def packer_env(img: images.ImageDef, cfg: images.ImageConfig, template_name: str
     definition can pick the ones it needs (see images/README.md).
     """
     env = {
-        **b.platform.packer_vars(b),
+        **b.platform.packer_vars(b, datastore),
         "PKR_VAR_vm_name": template_name,
         "PKR_VAR_template_prefix": img.manifest.template_prefix,
         "PKR_VAR_vm_cpu_num": str(cfg.cpus),
@@ -213,8 +214,9 @@ def check_isos(img: images.ImageDef, cfg: images.ImageConfig, b, log) -> None:
                   + ". If the build fails on it, choose another in the image's settings.\n")
 
 
-def start_build(img: images.ImageDef, b, user_id: int | None = None) -> int:
-    """Build a new template of this image on one backend, then prune that backend's old ones."""
+def start_build(img: images.ImageDef, b, user_id: int | None = None, datastore: str | None = None) -> int:
+    """Build a new template of this image on one backend (on one of its datastores; None:
+    the default), then prune that backend's old ones."""
     s = get_settings()
     cfg = images.config(img)
     prefix = img.manifest.template_prefix
@@ -228,8 +230,9 @@ def start_build(img: images.ImageDef, b, user_id: int | None = None) -> int:
             shutil.copytree(img.path, work, ignore=COPY_IGNORE)
             try:
                 await asyncio.to_thread(check_isos, img, cfg, b, log)
-                env = await asyncio.to_thread(packer_env, img, cfg, name, b)  # resolves the backend's API
-                log.step(f"Building template {name} on {b.name}")
+                env = await asyncio.to_thread(packer_env, img, cfg, name, b, datastore)  # resolves the API
+                where = f", {pf.DATASTORE_LABEL.lower()} {datastore}" if datastore else ""
+                log.step(f"Building template {name} on {b.name}{where}")
                 await log.run(["packer", "init", "."], cwd=work, env=env)
                 await log.run(["packer", "build", "-color=false", "-on-error=cleanup",
                                f"-only={pf.PACKER_SOURCE}.*", "."], cwd=work, env=env)

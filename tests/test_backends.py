@@ -377,7 +377,7 @@ def test_image_isos_builds_and_templates_are_per_backend(monkeypatch):
     monkeypatch.setattr(vsphere, "templates", lambda b: [VMInfo(f"ubuntu-2604-docker-2026110{i}-0300", True)
                                                          for i in (2, 1)] if b.id == other else [])
     monkeypatch.setattr(vsphere, "delete_template", lambda b, name: calls.append((b.id, name)))
-    monkeypatch.setattr(packer, "start_build", lambda img, b, user_id=None: calls.append(("build", b.id)) or 1)
+    monkeypatch.setattr(packer, "start_build", lambda img, b, user_id=None, datastore=None: calls.append(("build", b.id)) or 1)
     monkeypatch.setattr(packer, "preflight", lambda img=None, cfg=None, b=None: [])
     with web() as (c, tok):
         r = c.post("/images/defs/ubuntu-26.04/settings", data={"csrf_token": tok, "enabled": "on",
