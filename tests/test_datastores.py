@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import backends, config, datastores, db, provision, routes_backends, users
+from app import backends, config, datastores, db, packer, provision, routes_backends, users
 from app.backup import archive, collect, restore
 from app.backup.archive import BackupError
 from app.platforms import proxmox, vsphere
@@ -493,3 +493,71 @@ def test_vcenter_reads_the_datastore_from_the_vmx_path(monkeypatch):
     assert vsphere.vm_datastore(b, "vm-1") == "nfs, old"
     files.vmPathName = "web-01.vmx"
     assert vsphere.vm_datastore(b, "vm-1") is None
+
+
+# --- image builds (step 6) -----------------------------------------------------------------
+
+def test_a_build_can_go_on_another_allowed_datastore(pve_backend):
+    b = vc()
+    backends.update(b, {"vsphere_datastores": ["ssd-01"]}, "t")
+    b = vc()
+    assert vsphere.packer_vars(b)["PKR_VAR_vsphere_datastore"] == b.cfg.vsphere_datastore
+    assert vsphere.packer_vars(b, "ssd-01")["PKR_VAR_vsphere_datastore"] == "ssd-01"
+    with pytest.raises(ValueError, match="doesn't put templates on datastore"):
+        vsphere.packer_vars(b, "other")
+    backends.update(pve_backend, {"proxmox_storages": ["ceph"]}, "t")
+    p = backends.get(pve_backend.id)
+    assert proxmox.packer_vars(p, "ceph")["PKR_VAR_proxmox_storage"] == "ceph"
+    with pytest.raises(ValueError, match="doesn't put templates on storage"):
+        proxmox.packer_vars(p, "local")
+
+
+@pytest.fixture
+def builds(vc_create, monkeypatch):
+    started = []
+    monkeypatch.setattr(packer, "start_build",
+                        lambda img, b, user_id=None, datastore=None: started.append(datastore) or 1)
+    monkeypatch.setattr(packer, "preflight", lambda img=None, cfg=None, b=None: [])
+    vc_create.started = started
+    return vc_create
+
+
+def test_the_build_page_lists_the_datastores(builds):
+    c = builds.c
+    assert 'href="/images/defs/ubuntu-26.04/build"' in c.get("/images/defs/ubuntu-26.04").text
+    builds.space["ssd-01"] = (40, 1000)                    # 25 GB build disk + 50 to spare: too full
+    page = c.get("/images/defs/ubuntu-26.04/build").text
+    assert "Choose a datastore" in page and "build VM's disk is 25 GB" in page
+    assert re.search(r'value="DS" checked', page)
+    assert re.search(r'value="ssd-01"\s+disabled', page) and "Room for a disk of 0 GB at most" in page
+
+
+def test_a_build_goes_where_it_was_asked(builds):
+    c, tok = builds.c, csrf(builds.c, "/images/defs/ubuntu-26.04")
+    url = "/images/defs/ubuntu-26.04/build"
+    data = {"csrf_token": tok, "backend_id": builds.b.id}
+    assert c.post(url, data={**data, "datastore": "nfs-1"}, follow_redirects=False).status_code == 303
+    assert c.post(url, data=data, follow_redirects=False).status_code == 303      # the default
+    assert builds.started == ["nfs-1", builds.b.cfg.vsphere_datastore] and builds.asked[-1] is True
+    r = c.post(url, data={**data, "datastore": "elsewhere"})
+    assert r.status_code == 400 and "elsewhere" in r.text
+    builds.space["nfs-1"] = (60, 1000)
+    r = c.post(url, data={**data, "datastore": "nfs-1"})
+    assert r.status_code == 400 and "too little for a 25 GB disk" in r.text
+    assert len(builds.started) == 2
+
+
+def test_one_datastore_builds_as_before(builds):
+    backends.update(builds.b, {"vsphere_datastores": []}, "t")
+    c, tok = builds.c, csrf(builds.c, "/images/defs/ubuntu-26.04")
+    assert 'action="/images/defs/ubuntu-26.04/build"' in c.get("/images/defs/ubuntu-26.04").text
+    r = c.post("/images/defs/ubuntu-26.04/build", data={"csrf_token": tok, "backend_id": builds.b.id},
+               follow_redirects=False)
+    assert r.status_code == 303 and builds.started == [None] and builds.asked == []   # no space asked
+
+
+def test_templates_say_which_datastore_they_are_on(pve_backend):
+    [t] = proxmox.templates(pve_backend)
+    assert t.datastore == "local-lvm"                                   # scsi0 local-lvm:base-100-disk-0
+    assert vsphere._datastore_of("[nfs, old] t/t.vmx") == "nfs, old"
+    assert vsphere._datastore_of(None) is None and vsphere._datastore_of("t.vmx") is None

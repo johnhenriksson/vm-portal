@@ -208,7 +208,8 @@ def built_templates() -> list:
 # --- fake vCenter ---------------------------------------------------------------------
 
 def _templates():
-    return [vsphere.VMInfo(name, True, created=created) for name, created in [*TEMPLATES, *built_templates()]]
+    return [vsphere.VMInfo(name, True, created=created, datastore="vsanDatastore")
+            for name, created in [*TEMPLATES, *built_templates()]]
 
 
 def _vms(b, rows=None):
@@ -269,7 +270,8 @@ PVE_VIRTIO_ISO = "cephfs:iso/virtio-win-0.1.285.iso"
 
 
 def _pve_templates():
-    return [proxmox.VMInfo(name, True, created=created, disk_gb=40 if name.startswith("windows") else 20, host="pve-01")
+    return [proxmox.VMInfo(name, True, created=created, disk_gb=40 if name.startswith("windows") else 20, host="pve-01",
+                           datastore="ceph-vm")
             for name, created in [*PVE_TEMPLATES, *built_templates()]]
 
 

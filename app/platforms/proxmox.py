@@ -365,7 +365,7 @@ def _detail(b, c: Conn, row: dict) -> dict:
     if hit and time.monotonic() - hit[0] < (DETAIL_SECONDS if hit[1]["agent"] or row.get("status") != "running"
                                             else CACHE_SECONDS):
         return hit[1]
-    d = {"notes": "", "created": None, "static": [], "ips": [], "agent": False, "disk_gb": None}
+    d = {"notes": "", "created": None, "static": [], "ips": [], "agent": False, "disk_gb": None, "datastore": None}
     try:
         cfg = request(c, "GET", ("nodes", row["node"], "qemu", row["vmid"], "config")) or {}
     except ApiError:
@@ -373,6 +373,7 @@ def _detail(b, c: Conn, row: dict) -> dict:
     d["notes"] = str(cfg.get("description") or "")
     d["created"] = created_at(str(cfg.get("meta") or ""))
     d["disk_gb"] = _disk_gb(cfg) or None
+    d["datastore"] = disk_storage(cfg)
     d["static"] = [m.group(1) for k, v in cfg.items() if re.fullmatch(r"ipconfig\d+", k)
                    for m in [IPCONFIG_RE.search(str(v))] if m]
     if _agent_on(cfg) and row.get("status") == "running" and not row.get("template"):
@@ -402,7 +403,8 @@ def _to_info(row: dict, d: dict) -> VMInfo:
     return VMInfo(name=str(row.get("name") or f"VM {row['vmid']}"), is_template=bool(row.get("template")),
                   power_state=POWER.get(row.get("status"), "suspended"), ip=ips[0] if ips else None, ips=ips,
                   created=d["created"], notes=d["notes"], tools_running=d["agent"], vm_id=str(row["vmid"]), host=str(row["node"]),
-                  disk_gb=d.get("disk_gb") if row.get("template") else None, booted=booted_at(row))
+                  disk_gb=d.get("disk_gb") if row.get("template") else None, booted=booted_at(row),
+                  datastore=d.get("datastore") if row.get("template") else None)
 
 
 def all_vms(b, fresh: bool = False) -> list[VMInfo]:
@@ -1131,14 +1133,16 @@ def state_vm_id(state: dict) -> str | None:
 
 # --- Packer (proxmox-iso) -----------------------------------------------------------------
 
-def packer_vars(b) -> dict[str, str]:
+def packer_vars(b, datastore: str | None = None) -> dict[str, str]:
     c = b.cfg
+    if datastore and datastore not in allowed_datastores(b):
+        raise ValueError(f"{b.name} doesn't put templates on storage {datastore!r}")
     env = {
         "PKR_VAR_proxmox_url": _endpoint(b) + "api2/json",
         "PKR_VAR_proxmox_token_id": c.proxmox_token_id,
         "PKR_VAR_proxmox_token_secret": c.proxmox_token_secret,
         "PKR_VAR_proxmox_node": c.proxmox_node,
-        "PKR_VAR_proxmox_storage": c.proxmox_storage,
+        "PKR_VAR_proxmox_storage": datastore or c.proxmox_storage,
         "PKR_VAR_proxmox_iso_storage": c.proxmox_iso_storage,
         "PKR_VAR_proxmox_bridge": c.proxmox_bridge,
         "PKR_VAR_proxmox_pool": c.proxmox_pool,

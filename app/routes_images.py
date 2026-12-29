@@ -2,6 +2,7 @@
 import asyncio
 import fnmatch
 import logging
+import math
 import re
 from datetime import datetime, timezone
 
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 
-from . import backends, db, feedback, health, images, packer
+from . import backends, datastores, db, feedback, health, images, packer
 from .auth import client_ip, require_admin
 
 log = logging.getLogger(__name__)
@@ -103,9 +104,61 @@ async def images_page(request: Request, tab: str = "templates"):
 
 
 def _targets(img: images.ImageDef, cfg) -> list[dict]:
-    """The backends this image can be built on, each with what stops a build there."""
-    return [{"backend": b, "problems": packer.preflight(img, cfg, b), "building": packer.building(img.id, b.id)}
+    """The backends this image can be built on, each with what stops a build there, and
+    whether a build there asks which datastore."""
+    return [{"backend": b, "problems": packer.preflight(img, cfg, b), "building": packer.building(img.id, b.id),
+             "pick": len(b.platform.allowed_datastores(b)) > 1}
             for b in packer.build_backends(img)]
+
+
+def build_disk_gb(cfg) -> int:
+    return math.ceil(cfg.disk_mb / 1024)
+
+
+async def build_picker(b, disk_gb: int, choice: str = "") -> dict:
+    """The datastores a template can be built on (the backend's node on Proxmox), with
+    what fits the build's disk; those without room can't be chosen."""
+    pf = b.platform
+    noun = pf.DATASTORE_LABEL
+    stores, err = await on_backend(b, pf.datastores, None)
+    stores = stores or []
+    allowed = pf.allowed_datastores(b)
+    choice = choice if choice in [d.name for d in stores] else (allowed[0] if allowed else "")
+    places, _ = await on_backend(b, pf.locations)
+    several_nodes = len(places or []) > 1         # templates are built on the backend's own node
+    rows = []
+    for d in stores:
+        room = datastores.room_gb(d)
+        note = f"Room for a disk of {room:,} GB at most" if room < disk_gb else ""
+        if not note and several_nodes and d.shared is False:
+            note = "Local to this node: VMs for other nodes are copied here first and then moved, which is slower"
+        rows.append(datastores.row(d.name, free_gb=d.free_gb, capacity_gb=d.capacity_gb,
+                                   detail=f"{d.type}, shared" if d.shared and pf.LOCATION_LABEL else d.type,
+                                   checked=d.name == choice and room >= disk_gb, default=d.default,
+                                   disabled=room < disk_gb, note=note))
+    missing = [n for n in allowed if n not in [d.name for d in stores]]
+    return {"error": err, "noun": noun,
+            "field": {"key": "datastore", "label": noun, "hide_label": True, "rows": rows, "locked": False,
+                      "value": choice, "empty": f"No {noun.lower()} can take templates now",
+                      "hint": f"Not available now: {', '.join(missing)}." if missing and not err else ""}}
+
+
+@router.get("/images/defs/{image_id}/build")
+async def image_build_page(request: Request, image_id: str, backend: str = ""):
+    """Where to build: the backend, and on it the datastore (when it allows more than one)."""
+    img = _image_or_404(image_id)
+    if not img.usable:
+        raise HTTPException(400, img.error)
+    cfg = images.config(img)
+    ready = [t for t in _targets(img, cfg) if not t["problems"] and not t["building"]]
+    if not ready:
+        return RedirectResponse(f"/images/defs/{img.id}", status_code=303)
+    target = next((t for t in ready if str(t["backend"].id) == backend), ready[0])
+    b = target["backend"]
+    disk = build_disk_gb(cfg)
+    picker = await build_picker(b, disk) if target["pick"] else None
+    return render(request, "image_build.html", img=img, cfg=cfg, ready=ready, backend=b, picker=picker,
+                  disk_gb=disk)
 
 
 @router.post("/images/templates/{backend_id}/{name}/delete")
@@ -207,8 +260,23 @@ async def image_build(request: Request, image_id: str, user: dict = Depends(requ
     problems = packer.preflight(img, None, b) + packer.preflight()
     if problems:
         raise HTTPException(400, "; ".join(problems))
-    job_id = packer.start_build(img, b, user_id=user["id"])
-    _audit(request, user, "image.build", f"{img.id} on {b.name}")
+    datastore = form.get("datastore")
+    datastore = datastore if isinstance(datastore, str) and datastore else None
+    if datastore and len(datastore) > 255:
+        raise HTTPException(400, "Unknown datastore")
+    if datastore or len(b.platform.allowed_datastores(b)) > 1:
+        # Where the template goes, with its free space now.
+        stores, err = await on_backend(b, b.platform.datastores, None, True)
+        if err:
+            raise HTTPException(400, err)
+        noun = b.platform.DATASTORE_LABEL.lower()
+        try:
+            datastore = datastores.choose(stores, datastore or "", build_disk_gb(images.config(img)), noun=noun,
+                                          default=b.platform.allowed_datastores(b)[0]).name
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+    job_id = packer.start_build(img, b, user_id=user["id"], datastore=datastore)
+    _audit(request, user, "image.build", f"{img.id} on {b.name}" + (f" ({datastore})" if datastore else ""))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 

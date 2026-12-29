@@ -74,7 +74,8 @@ class _Session:
     rows: tuple[float, list[dict]] | None = None
     isos: tuple[float, tuple, list[str]] | None = None
     stores: tuple[float, tuple, list[Datastore]] | None = None
-    disks: dict[str, tuple[float, int | None]] = field(default_factory=dict)   # template moid -> its disk
+    # template moid -> (when read, its disk size, the datastore it's on)
+    disks: dict[str, tuple[float, int | None, str | None]] = field(default_factory=dict)
 
 
 _sessions: dict[str, _Session] = {}
@@ -207,8 +208,15 @@ def first_disk_gb(devices) -> int | None:
     return -(-size // 1024 ** 3) or None
 
 
-def _template_disks(b, rows: list[dict]) -> dict[str, int | None]:
-    """Each template's disk size by its moid, in one round trip for the ones not cached."""
+def _datastore_of(vmx_path) -> str | None:
+    """The datastore in a path like "[ssd-01] web-01/web-01.vmx"."""
+    m = re.match(r"^\[([^\]]+)\] ", vmx_path or "") if isinstance(vmx_path, str) else None
+    return m.group(1) if m else None
+
+
+def _template_disks(b, rows: list[dict]) -> dict[str, tuple[int | None, str | None]]:
+    """Each template's disk size and datastore by its moid, in one round trip for the ones
+    not cached."""
     st = _session(b)
     with st.lock:
         now = time.monotonic()
@@ -220,18 +228,20 @@ def _template_disks(b, rows: list[dict]) -> dict[str, int | None]:
             pc = vmodl.query.PropertyCollector
             spec = pc.FilterSpec(objectSet=[pc.ObjectSpec(obj=o, skip=False) for o in want],
                                  propSet=[pc.PropertySpec(type=vim.VirtualMachine,
-                                                          pathSet=["config.hardware.device"], all=False)])
+                                                          pathSet=["config.hardware.device",
+                                                                   "config.files.vmPathName"], all=False)])
             for o in want:
-                st.disks[o._moId] = (now, None)
+                st.disks[o._moId] = (now, None, None)
             result = content.propertyCollector.RetrievePropertiesEx([spec], pc.RetrieveOptions())
             while result:
                 for obj in result.objects:
-                    devices = next((p.val for p in obj.propSet if p.name == "config.hardware.device"), None)
-                    st.disks[obj.obj._moId] = (now, first_disk_gb(devices))
+                    props = {p.name: p.val for p in obj.propSet}
+                    st.disks[obj.obj._moId] = (now, first_disk_gb(props.get("config.hardware.device")),
+                                               _datastore_of(props.get("config.files.vmPathName")))
                 if not result.token:
                     break
                 result = content.propertyCollector.ContinueRetrievePropertiesEx(result.token)
-        return {k: v[1] for k, v in st.disks.items()}
+        return {k: v[1:] for k, v in st.disks.items()}
 
 
 def templates(b) -> list[VMInfo]:
@@ -247,7 +257,7 @@ def templates(b) -> list[VMInfo]:
     ts = []
     for r in rows:
         v = _to_info(r)
-        v.disk_gb = disks.get(r["_obj"]._moId)
+        v.disk_gb, v.datastore = disks.get(r["_obj"]._moId, (None, None))
         ts.append(v)
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     return sorted(ts, key=lambda t: t.created or epoch, reverse=True)
@@ -630,8 +640,7 @@ def vm_datastore(b, moid: str) -> str | None:
             path = vm.config.files.vmPathName or ""
         except vmodl.fault.ManagedObjectNotFound:
             return None
-    m = re.match(r"^\[([^\]]+)\] ", path)
-    return m.group(1) if m else None
+    return _datastore_of(path)
 
 
 async def before_change(b, d, log) -> None:
@@ -737,8 +746,10 @@ async def after_destroy(b, name: str, vm_id: str | None, log) -> None:
 
 # --- Packer (vsphere-iso) -----------------------------------------------------------------
 
-def packer_vars(b) -> dict[str, str]:
+def packer_vars(b, datastore: str | None = None) -> dict[str, str]:
     c = b.cfg
+    if datastore and datastore not in allowed_datastores(b):
+        raise ValueError(f"{b.name} doesn't put templates on datastore {datastore!r}")
     return {
         "PKR_VAR_vsphere_server": c.vsphere_server,
         "PKR_VAR_vsphere_user": c.vsphere_user,
@@ -746,7 +757,7 @@ def packer_vars(b) -> dict[str, str]:
         "PKR_VAR_vsphere_insecure": "true" if c.vsphere_insecure else "false",
         "PKR_VAR_vsphere_datacenter": c.vsphere_datacenter,
         "PKR_VAR_vsphere_cluster": c.vsphere_cluster,
-        "PKR_VAR_vsphere_datastore": c.vsphere_datastore,
+        "PKR_VAR_vsphere_datastore": datastore or c.vsphere_datastore,
         "PKR_VAR_vsphere_network": c.vsphere_network,
         "PKR_VAR_vsphere_folder": c.vsphere_folder,
     }

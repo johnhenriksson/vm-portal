@@ -13,7 +13,9 @@
   <div class="actions">
     <a href="/images/defs/{{ img.id }}/files" class="btn btn-outline">{{ "Edit files" if (not img.builtin and editing_enabled) else "View files" }}</a>
     {% set ready = targets | selectattr("problems", "equalto", []) | rejectattr("building") | list %}
-    {% if m and not problems and ready %}
+    {% if m and not problems and ready and ready | selectattr("pick") | list %}
+    <a href="/images/defs/{{ img.id }}/build" class="btn">Build template…</a>
+    {% elif m and not problems and ready %}
     <form method="post" action="/images/defs/{{ img.id }}/build" class="row" data-confirm="Build a new {{ m.name }} template? It takes a while.">
       {{ csrf_field(request) }}
       {% if ready | length > 1 %}
