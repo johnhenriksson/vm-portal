@@ -439,6 +439,16 @@ def actual_size(show: dict, pf=PLATFORMS["vsphere"]) -> dict | None:
     return pf.tf_size(_vm_resource(show, pf))
 
 
+def recorded_datastore(name: str) -> str | None:
+    """The datastore the VM's variables name: where it was created, or where a later change
+    found it (before_change). None for a VM without them (imported, from an older portal)."""
+    try:
+        value = json.loads((vm_dir(name) / "terraform.tfvars.json").read_text()).get("datastore")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
 def update_tfvars(d: Path, _drop: tuple[str, ...] = (), **values) -> None:
     """Change some variables, keeping the rest (first-boot data, password hash) as created."""
     path = d / "terraform.tfvars.json"

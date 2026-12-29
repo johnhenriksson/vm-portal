@@ -67,6 +67,8 @@ browser ──► FastAPI + htmx ──► jobs (in-process; logs in /data/jobs)
 - **Image builds** create a new template `<prefix>-YYYYMMDD-HHMM`, so the
   template in use is never touched and a failed build costs nothing. See
   [`images/README.md`](images/README.md) for how definitions work.
+- **Datastores**: each backend has a default datastore (Proxmox: storage) and
+  may allow more; see [Datastores](#datastores).
 - **Free IPs**: each backend has its own pool. An address in it is offered only
   if the portal hasn't assigned it, no backend reports it on a VM, it doesn't
   answer ping and isn't in the ARP table; it's checked again just before
@@ -121,7 +123,7 @@ needed before the database can be opened. Optional environment variables (`.env`
 | `FORWARDED_ALLOW_IPS` | Reverse proxies trusted for `X-Forwarded-*` (default `127.0.0.1`) |
 | `BACKUP_DIR` | Where scheduled backups go (default `/backups`; mount another disk there) |
 | `BACKUP_MAX_MB` | Largest backup the portal writes, uploads or restores (default 512) |
-| `VSPHERE_*`, `PROXMOX_*`, `IP_POOL_*` … | Describe one vCenter and/or one Proxmox VE backend (e.g. `VSPHERE_SERVER`, `PROXMOX_TOKEN_SECRET`); the pool variables apply to them. Shown read-only on the backend's page. More backends are added in the UI |
+| `VSPHERE_*`, `PROXMOX_*`, `IP_POOL_*` … | Describe one vCenter and/or one Proxmox VE backend (e.g. `VSPHERE_SERVER`, `PROXMOX_TOKEN_SECRET`, `VSPHERE_DATASTORES`); the pool variables apply to them. Shown read-only on the backend's page. More backends are added in the UI |
 | Any setting, e.g. `DEFAULT_CPUS` | Overrides the UI; shown read-only there. Use it to pin security switches such as `ALLOW_IMAGE_EDITING=false` or `HTTPS_ONLY_COOKIES=true` |
 
 The data volume (`portal-data`) holds the database, keys, OpenTofu state and
@@ -192,12 +194,51 @@ See [`SECURITY.md`](SECURITY.md) for the threat model and how to report issues.
   audited and snapshotted. `ALLOW_IMAGE_EDITING=false` in the environment keeps
   it off whatever the UI says.
 
+## Datastores
+
+Each backend has a default datastore (on Proxmox VE, a storage for VM disks).
+Templates are built there unless the admin picks another, and VMs go there
+unless the user picks another. To let users choose, tick more under **Settings →
+Backends → (backend) → Datastores for VMs**: the list shows every datastore of
+the cluster (on Proxmox, every disk storage of the nodes VMs may go on) with its
+free space, and warns when the service account or API token may not create disks
+on one.
+
+- **Create VM** shows a *Choose a datastore* step when there's more than one to
+  choose from, with each one's free space. A datastore without room for the disk
+  can't be chosen. On Proxmox the list follows the chosen node: a local storage is
+  only offered on the nodes that have it.
+- **Automatic**: turn on *Offer "Automatic" as the default datastore* and the
+  create form starts on Automatic, which puts the VM on the allowed datastore with
+  the most free space at the moment it's created. Users can still pick one.
+- **Room to spare**: a VM is only created on a datastore with the disk's full size
+  free plus 5 GB or 5 % of the datastore, whichever is more. Disks are thin
+  provisioned, but a datastore that fills up stops every VM on it. The free space
+  is read again when you press *Create VM*; on vSphere, vCenter updates it every
+  few minutes.
+- **Builds**: with more than one datastore, *Build template…* asks where the
+  template goes. VMs are full clones, so they can go on any allowed datastore
+  whatever the template's. On a Proxmox cluster a template on a shared storage
+  is quickest to clone to every node.
+- **Moved disks**: after a Storage vMotion or a Proxmox *Move disk*, the next
+  resize or destroy first records where the VM is now, instead of planning to
+  move it back.
+- Removing a datastore from the list doesn't move or change existing VMs.
+
+In the environment: `VSPHERE_DATASTORES` / `PROXMOX_STORAGES` (comma separated)
+and `VSPHERE_DATASTORE_AUTO` / `PROXMOX_STORAGE_AUTO` (`true`). A vSphere
+datastore whose name has a comma in it can only be chosen in the UI.
+
+Datastore clusters (Storage DRS) aren't supported yet: list their datastores
+instead.
+
 ## vCenter service account
 
 Don't use `administrator@vsphere.local`. Create a user such as
 `svc-vmportal@vsphere.local` with a role that has at least:
 
 - **Datastore**: Allocate space, Browse datastore, Low level file operations, Remove file, Update virtual machine files
+  (Allocate space on every datastore VMs or templates may go on)
 - **Network**: Assign network
 - **Resource**: Assign virtual machine to resource pool
 - **Virtual machine**: all of Configuration (Change Settings); Interaction (Power on/off, Reset,
@@ -250,8 +291,9 @@ only run against a simulated API so far.
 
 Add a Proxmox VE backend under **Settings → Backends** (or describe one with
 `PROXMOX_*` in the environment): server, API token, then node, storage for VM
-disks, ISO storage, bridge and optionally a pool, a VLAN tag (`PROXMOX_VLAN`)
-and more nodes (`PROXMOX_NODES`, comma separated).
+disks, ISO storage, bridge and optionally a pool, a VLAN tag (`PROXMOX_VLAN`),
+more nodes (`PROXMOX_NODES`, comma separated) and more storages for VM disks
+(`PROXMOX_STORAGES`; see [Datastores](#datastores)).
 
 - **API token**, never a password: create a user (e.g. `vmportal@pve`) and a
   token under Datacenter > Permissions > API Tokens. With a privilege-separated
@@ -263,8 +305,8 @@ and more nodes (`PROXMOX_NODES`, comma separated).
     (8). FileRead lets the portal read cloud-init's result, to show on the VM page
     whether first-boot setup worked (the compose app among it); without it that
     shows as unknown
-  - **Storage**: `Datastore.Audit` and `Datastore.AllocateSpace` on the VM disk
-    storage; on the ISO storage also `Datastore.AllocateTemplate` (uploading ISOs)
+  - **Storage**: `Datastore.Audit` and `Datastore.AllocateSpace` on every storage
+    VM disks may go on; on the ISO storage also `Datastore.AllocateTemplate` (uploading ISOs)
     and `Datastore.Allocate` (deleting the portal's seed ISOs). Keep the ISO
     storage apart from VM disks: `Datastore.Allocate` can delete any volume on it
   - **Network**: `SDN.Use` on the bridge (`/sdn/zones/localnetwork`), **Node**: `Sys.Audit`

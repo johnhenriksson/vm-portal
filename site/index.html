@@ -157,7 +157,8 @@
             and cloud-init (Cloudbase-Init on Windows).</span></li>
         <li><span class="step">2</span><strong>OpenTofu clones it</strong>
           <span>with the size you chose, to where the backend's settings say: cluster, datastore and
-            network on vSphere; node, storage and bridge on Proxmox VE. Each VM keeps its own state, so
+            network on vSphere; node, storage and bridge on Proxmox VE. Where the admin allows more than
+            one datastore, you pick it, with its free space shown. Each VM keeps its own state, so
             later changes and the final destroy are exact.</span></li>
         <li><span class="step">3</span><strong>cloud-init sets it up</strong>
           <span>on first boot: hostname, network, SSH keys and your Compose app (on Windows: the

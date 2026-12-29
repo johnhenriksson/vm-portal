@@ -610,7 +610,7 @@ async def vm_page(request: Request, vm: dict, user: dict, status_code: int = 200
                                 if info and vm["status"] == "ready" else (None, None))
     return render(request, "vm_detail.html", status_code=status_code, vm=vm, info=info, jobs=vm_jobs,
                   error=error or err, backend=b, backend_offline=bool(b and health.offline(b)), resize_form=resize_form, **_power_view(vm, info),
-                  firstboot=firstboot.detail(vm),
+                  firstboot=firstboot.detail(vm), datastore=provision.recorded_datastore(name),
                   autostart=autostart, autostart_error=autostart_err,
                   owner=owner["username"] if owner else None, busy=jobs.is_locked(f"vm:{name}"),
                   all_users=[{"id": u["id"], "username": u["username"]} for u in users.all_users()]
