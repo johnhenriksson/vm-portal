@@ -1,4 +1,4 @@
-{% from "_fields.html" import field, select %}
+{% from "_fields.html" import field, select, stores %}
 {% if error_text %}
   <div class="alert">Couldn't load resources from {{ api }}: {{ error_text }}</div>
   <p class="muted">You can still type the names yourself.</p>
@@ -7,5 +7,7 @@
   <div class="alert ok">Connected to {{ about }}</div>
   {% if not selects[0].options %}<div class="alert warn">{{ api }} has no {{ "nodes that are online" if api == "Proxmox" else "datacenters" }}, or this {{ "API token" if api == "Proxmox" else "user" }} can't see them.</div>{% endif %}
   {% for w in warnings or [] %}<div class="alert warn">{{ w }}</div>{% endfor %}
-  <div class="grid-2">{% for f in selects %}{% if f.options is defined %}{{ select(f) }}{% else %}{{ field(f) }}{% endif %}{% endfor %}</div>
+  <div class="grid-2">{% for f in selects if f.widget != "stores" and not f.shown %}{% if f.options is defined %}{{ select(f) }}{% else %}{{ field(f) }}{% endif %}{% endfor %}</div>
+  {% for f in selects if f.widget == "stores" %}{{ stores(f) }}{% endfor %}
+  {% for f in selects if f.shown %}{{ field(f) }}{% endfor %}
 {% endif %}

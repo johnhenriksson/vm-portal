@@ -240,7 +240,9 @@ vsphere.inventory = lambda *a, **kw: {
     "about": "VMware vCenter Server (simulated for screenshots)",
     "datacenters": [{"name": "Datacenter", "folders": ["Portal"], "clusters": [
         {"name": "Cluster-01", "networks": ["VM Network"],
-         "datastores": [{"name": "vsanDatastore", "type": "vsan", "free_gb": 6120, "capacity_gb": 12288}]}]}]}
+         "datastores": [{"name": "vsanDatastore", "type": "vsan", "free_gb": 6120, "capacity_gb": 12288},
+                        {"name": "nfs-archive", "type": "NFS", "free_gb": 410, "capacity_gb": 4096},
+                        {"name": "ssd-01", "type": "VMFS", "free_gb": 1310, "capacity_gb": 1920}]}]}]}
 vsphere.power = lambda b, name, action, vm_id=None: None
 vsphere.autostart = lambda b, name, moid=None: vsphere.Autostart(True, "esx-01.example.com", True)
 vsphere.set_autostart = lambda b, name, moid, on: vsphere.Autostart(on, "esx-01.example.com", True)
@@ -267,7 +269,9 @@ def _pve_node(name):
               "capacity_gb": 5588, "shared": True}
     local = {"name": "local-lvm", "type": "lvmthin", "content": ["images", "rootdir"], "free_gb": 412,
              "capacity_gb": 464, "shared": False}
-    return {"name": name, "online": True, "storages": [ceph, cephfs, local], "bridges": ["vmbr0", "vmbr1"]}
+    nfs = {"name": "nfs-bulk", "type": "nfs", "content": ["images"], "free_gb": 7150, "capacity_gb": 16384,
+           "shared": True}
+    return {"name": name, "online": True, "storages": [ceph, cephfs, local, nfs], "bridges": ["vmbr0", "vmbr1"]}
 
 
 async def _pve_before_create(b, req, d, log):
@@ -329,11 +333,12 @@ def seed() -> None:
     config.reset_caches()
     db.execute("UPDATE backends SET from_env=0")   # nothing is left in the environment
     [vcenter] = backends.all_backends()
+    backends.update(vcenter, {"vsphere_datastores": ["ssd-01"]}, "admin")
     pve_id = backends.create("Edge cluster", "proxmox", {
         "proxmox_server": "pve.example.com", "proxmox_token_id": "vmportal@pve!vmportal",
         "proxmox_token_secret": secrets.token_hex(16), "proxmox_node": "pve-01", "proxmox_storage": "ceph-vm",
         "proxmox_iso_storage": "cephfs", "proxmox_bridge": "vmbr0", "proxmox_pool": "portal",
-        "proxmox_nodes": ["pve-02", "pve-03"],
+        "proxmox_nodes": ["pve-02", "pve-03"], "proxmox_storages": ["local-lvm", "nfs-bulk"],
         "ip_pool_start": "198.51.100.20", "ip_pool_end": "198.51.100.99", "ip_gateway": "198.51.100.1",
         "ip_prefix": 24, "ip_dns": ["198.51.100.1"]}, by="admin")
 

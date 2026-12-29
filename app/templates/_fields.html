@@ -1,6 +1,7 @@
 {% macro field(f) -%}
 {% if f.type == "bool" %}
   <label class="check-field">
+    {% if f.shown and not f.locked %}<input type="hidden" name="_shown" value="{{ f.key }}">{% endif %}
     <input type="checkbox" name="{{ f.key }}" {% if f.value %}checked{% endif %} {% if f.locked %}disabled{% endif %}>
     <span><span class="label">{{ f.label }}</span>
       {% if f.hint %}<span class="hint">{{ f.hint }}</span>{% endif %}
@@ -13,7 +14,8 @@
            placeholder="{{ '•••••••• saved; leave empty to keep' if f.is_set else '' }}" {% if f.locked %}disabled{% endif %}>
   {% else %}
     <input {% if f.type == "number" %}type="number"{% else %}type="text"{% endif %} name="{{ f.key }}" value="{{ f.value }}"
-           {% if f.mono %}class="mono"{% endif %} autocomplete="off" spellcheck="false" {% if f.locked %}disabled{% endif %}>
+           {% if f.mono %}class="mono"{% endif %} autocomplete="off" spellcheck="false" {% if f.locked %}disabled{% endif %}
+           {% if f.cascade %}hx-post="{{ f.cascade }}" hx-trigger="change" hx-target="#placement"{% endif %}>
   {% endif %}
   {% if f.locked %}<span class="hint lock">Set by the environment ({{ f.key | upper }})</span>
   {% elif f.hint %}<span class="hint">{{ f.hint }}</span>{% endif %}
@@ -48,4 +50,48 @@
   <span class="s {{ 'active' if loop.index == active }} {{ 'done' if loop.index < active }}"><span class="n">{{ "✓" if loop.index < active else loop.index }}</span>{{ label }}</span>
   {% endfor %}
 </div>
+{%- endmacro %}
+
+{#- One datastore's space: what's free as text, how full as a bar (the text carries the meaning). -#}
+{% macro store_space(r) -%}
+{% if r.used is not none %}
+  <span class="store-space">
+    <span class="store-free">{{ "{:,}".format(r.free_gb) }} GB free of {{ "{:,}".format(r.capacity_gb) }} GB{% if r.full %}, nearly full{% endif %}</span>
+    <span class="store-meter {{ 'full' if r.full }}" aria-hidden="true"><span style="width: {{ r.used }}%"></span></span>
+  </span>
+{% endif %}
+{%- endmacro %}
+
+{#- Datastores as a list to tick (settings) or to pick one of (create form: kind="radio").
+    f: key, label, hint, rows (routes_backends.store_row), locked, value, empty. -#}
+{% macro stores(f, kind="checkbox") -%}
+<fieldset class="field store-field">
+  <legend class="label">{{ f.label }}</legend>
+  {% if f.locked %}
+    <p class="store-locked">{{ f.value | join(", ") if f.value else "None" }}</p>
+    <span class="hint lock">Set by the environment ({{ f.key | upper }})</span>
+  {% elif not f.rows %}
+    <p class="hint">{{ f.empty }}</p>
+  {% else %}
+    {% if kind == "checkbox" %}<input type="hidden" name="_shown" value="{{ f.key }}">{% endif %}
+    <ul class="store-list" role="list">
+      {% for r in f.rows %}
+      <li class="store {{ 'is-default' if r.default and kind == 'checkbox' }} {{ 'is-missing' if r.missing }}">
+        <label>
+          <input type="{{ kind }}" name="{{ f.key }}" value="{{ r.name }}" {% if r.checked %}checked{% endif %}
+                 {% if (r.default and kind == "checkbox") or r.disabled %}disabled{% endif %}>
+          <span class="store-what">
+            <span class="store-name">{{ r.name }}</span>{% if r.default %} <span class="badge default plain">Default</span>{% endif %}
+            {% if r.detail %}<span class="store-detail">{{ r.detail }}</span>{% endif %}
+          </span>
+          {{ store_space(r) }}
+        </label>
+        {% if r.missing %}<span class="hint lock">{{ r.missing }}{% if kind == "checkbox" %}: untick it to remove it{% endif %}</span>
+        {% elif r.note %}<span class="hint lock">{{ r.note }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if f.hint %}<span class="hint">{{ f.hint }}</span>{% endif %}
+</fieldset>
 {%- endmacro %}
