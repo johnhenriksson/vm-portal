@@ -2,14 +2,14 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backends, crypto, datalock, db, feedback, firstboot, guests, health, images, ipam, jobs, power, provision, users
+from . import backends, crypto, datalock, datastores, db, feedback, firstboot, guests, health, images, ipam, jobs, power, provision, users
 from .auth import (SESSION_MAX_AGE, BodyLimit, LoginRequired, client_ip, csrf_field, csrf_protect, current_user,
                    end_session, require_admin, require_user, start_session)
 from .config import APP_DIR, PublicSettings, get_bootstrap, get_settings
@@ -331,7 +331,60 @@ def _new_vm_form(tmpls: list, b) -> dict:
     disk = max(s.default_disk_gb, first[0]["min_disk"][template]) if first else s.default_disk_gb
     return {"cpus": s.default_cpus, "memory_mb": s.default_memory_mb, "disk_gb": disk,
             "template": template, "ip_mode": "dhcp", "autostart": True,
-            "backend_id": b.id if b else None}
+            "backend_id": b.id if b else None, "datastore": default_datastore_choice(b)}
+
+
+# --- the datastore a new VM's disk goes on -------------------------------------------------
+
+def auto_offered(b) -> bool:
+    return bool(b and getattr(b.cfg, b.platform.DATASTORE_AUTO, False))
+
+
+def default_datastore_choice(b) -> str:
+    """What the create form starts with: Automatic where the backend makes it the default."""
+    if b is None:
+        return ""
+    if auto_offered(b):
+        return datastores.AUTO
+    allowed = b.platform.allowed_datastores(b)
+    return allowed[0] if allowed else ""
+
+
+def picks_datastore(b) -> bool:
+    """Whether the create form asks which datastore: only when there's more than one."""
+    return b is not None and len(b.platform.allowed_datastores(b)) > 1
+
+
+def where_on(b, location: str | None) -> str:
+    label = b.platform.LOCATION_LABEL
+    return f"on {label.lower()} {location}" if label and location else ""
+
+
+async def store_picker(b, location: str | None, disk_gb: int, choice: str) -> dict | None:
+    """The create form's datastore list for this backend and location (None when there's
+    nothing to choose), with what fits a disk of this size."""
+    if not picks_datastore(b):
+        return None
+    noun = b.platform.DATASTORE_LABEL
+    stores, err = await on_backend(b, b.platform.datastores, location or None)
+    stores = stores or []
+    if choice != datastores.AUTO and choice not in [d.name for d in stores]:
+        choice = default_datastore_choice(b)
+    rows = []
+    if auto_offered(b):
+        best = max((datastores.room_gb(d) for d in stores), default=0)
+        rows.append(datastores.row(datastores.AUTO, label="Automatic", free_gb=None, capacity_gb=None,
+                                   detail=f"The {noun.lower()} with the most free space when the VM is created",
+                                   checked=choice == datastores.AUTO, room=best))
+    for d in stores:
+        kind = f"{d.type}, shared" if d.shared and b.platform.LOCATION_LABEL else d.type
+        rows.append(datastores.row(d.name, free_gb=d.free_gb, capacity_gb=d.capacity_gb, detail=kind,
+                                   checked=choice == d.name, default=d.default, room=datastores.room_gb(d)))
+    missing = [n for n in b.platform.allowed_datastores(b) if n not in [d.name for d in stores]]
+    hint = (f"Not available {where_on(b, location) or 'now'}: {', '.join(missing)}." if missing and not err else "")
+    return {"error": err, "noun": noun, "disk_gb": disk_gb, "backend": b, "location": location or "",
+            "field": {"key": "datastore", "label": noun, "hide_label": True, "rows": rows, "locked": False, "value": choice,
+                      "hint": hint, "empty": f"No {noun.lower()} can take VMs {where_on(b, location) or 'now'}"}}
 
 
 def creatable(user: dict) -> list:
@@ -354,9 +407,27 @@ async def vm_new(request: Request, user: dict = Depends(require_user), backend: 
     if b is None and backend:
         raise HTTPException(404, "No such backend")
     tmpls, err = await on_backend(b, b.platform.templates) if b else (None, None)
-    return render(request, "vm_new.html", choices=image_choices(tmpls or []), form=_new_vm_form(tmpls or [], b),
-                  error=err, backend=b, backend_choices=creatable(user), locations=await locations_of(b),
+    form = _new_vm_form(tmpls or [], b)
+    places = await locations_of(b)
+    return render(request, "vm_new.html", choices=image_choices(tmpls or []), form=form,
+                  error=err, backend=b, backend_choices=creatable(user), locations=places,
+                  picker=await store_picker(b, places[0] if places else None, form["disk_gb"], form["datastore"]),
                   offline_ids={x.id for x in creatable(user) if health.offline(x)})
+
+
+@app.get("/vms/new/datastores")
+async def vm_new_datastores(request: Request, user: dict = Depends(require_user), backend: str = "",
+                            location: str = Query("", max_length=64), disk_gb: int = Query(10, ge=1, le=65536),
+                            datastore: str = Query("", max_length=255)):
+    """htmx: the datastore list again, for another node."""
+    b = chosen_backend(user, backend)
+    if b is None:
+        raise HTTPException(404, "No such backend")
+    places = await locations_of(b)
+    if location and location not in places:
+        raise HTTPException(400, "Unknown location")
+    picker = await store_picker(b, location or (places[0] if places else None), disk_gb, datastore)
+    return render(request, "_store_picker.html", picker=picker)
 
 
 async def locations_of(b) -> list[str]:
@@ -387,17 +458,20 @@ async def vm_create(
     autostart: str = Form(""),
     backend_id: str = Form(""),
     location: str = Form("", max_length=64),
+    datastore: str = Form("", max_length=255),
 ):
     b = chosen_backend(user, backend_id)
     form = dict(name=name, template=template, cpus=cpus, memory_mb=memory_mb, disk_gb=disk_gb,
                 ip_mode=ip_mode, ip=ip, ssh_keys=ssh_keys, compose_yaml=compose_yaml, autostart=autostart == "on",
-                backend_id=b.id if b else None, location=location)
+                backend_id=b.id if b else None, location=location, datastore=datastore)
     tmpls, tmpls_err = await on_backend(b, b.platform.templates) if b else (None, None)
     places = await locations_of(b)
 
     async def fail(msg: str):
+        picker = await store_picker(b, location or (places[0] if places else None), disk_gb, datastore) \
+            if b else None
         return render(request, "vm_new.html", status_code=400, choices=image_choices(tmpls or []), form=form,
-                      error=msg, backend=b, backend_choices=creatable(user), locations=places)
+                      error=msg, backend=b, backend_choices=creatable(user), locations=places, picker=picker)
 
     if b is None:
         return await fail("There's no backend you can create VMs on" if not backend_id else
@@ -460,6 +534,19 @@ async def vm_create(
         reason = await ipam.ipam.check(b, static_ip)
         if reason:
             return await fail(f"{static_ip} is in use ({reason})")
+    # The datastore, with its free space now (not the form's cached numbers).
+    noun = b.platform.DATASTORE_LABEL
+    if datastore == datastores.AUTO and not auto_offered(b):
+        return await fail(f"Choose a {noun.lower()}")
+    stores, err = await on_backend(b, b.platform.datastores, location or None, True)
+    if err:
+        return await fail(err)
+    allowed = b.platform.allowed_datastores(b)
+    try:
+        ds = datastores.choose(stores, datastore, disk_gb, default=allowed[0] if allowed else "",
+                               where=where_on(b, location or (places[0] if places else None)), noun=noun.lower())
+    except ValueError as e:
+        return await fail(str(e))
 
     req = provision.VMRequest(name=name, template=template, cpus=cpus, memory_mb=memory_mb,
                               disk_gb=disk_gb, ip=static_ip, ssh_keys=keys, compose_yaml=compose,
@@ -467,13 +554,14 @@ async def vm_create(
                               guest=driver.name, features=features, image_id=img.id if img else None,
                               network_interface=img.manifest.network_interface if img and img.usable else "en*",
                               autostart=autostart == "on", backend_id=b.id, location=location or None,
-                              admin_password=admin_pw)
+                              datastore=ds.name, admin_password=admin_pw,
+                              placement_note=datastores.warning(ds, disk_gb, noun.lower()))
     try:
         job_id = provision.create(req, owner_id=user["id"])
     except ValueError as e:
         return await fail(str(e))
-    db.audit("vm.create", f"{name} on {b.name}" + (f" ({location})" if location else ""),
-             username=user["username"], ip=client_ip(request))
+    where = ", ".join(x for x in (location, f"{noun.lower()} {ds.name}") if x)
+    db.audit("vm.create", f"{name} on {b.name} ({where})", username=user["username"], ip=client_ip(request))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 

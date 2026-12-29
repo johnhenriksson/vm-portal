@@ -114,6 +114,8 @@ class Platform(Protocol):
     REQUIRED: tuple[str, ...]               # settings that must be set to use the backend
     PACKER_SOURCE: str                      # Packer source type, e.g. "vsphere-iso"
     LOCATION_LABEL: str                     # what locations() are called, e.g. "Node"; "" if it has none
+    DATASTORE_LABEL: str                    # what datastores() are called, e.g. "Storage"
+    DATASTORE_AUTO: str                     # the setting that makes "Automatic" the create form's default
 
     # --- the platform's API ------------------------------------------------------------
     def address(self, b) -> tuple[str, int]:

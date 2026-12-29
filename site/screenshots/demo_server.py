@@ -243,6 +243,17 @@ vsphere.inventory = lambda *a, **kw: {
          "datastores": [{"name": "vsanDatastore", "type": "vsan", "free_gb": 6120, "capacity_gb": 12288},
                         {"name": "nfs-archive", "type": "NFS", "free_gb": 410, "capacity_gb": 4096},
                         {"name": "ssd-01", "type": "VMFS", "free_gb": 1310, "capacity_gb": 1920}]}]}]}
+
+
+def _vc_datastores(b, location=None, fresh=False):
+    inv = vsphere.inventory()["datacenters"][0]["clusters"][0]["datastores"]
+    by_name = {d["name"]: d for d in inv}
+    return [vsphere.Datastore(n, by_name[n]["free_gb"], by_name[n]["capacity_gb"], by_name[n]["type"], True,
+                              n == b.cfg.vsphere_datastore)
+            for n in vsphere.allowed_datastores(b) if n in by_name]
+
+
+vsphere.datastores = _vc_datastores
 vsphere.power = lambda b, name, action, vm_id=None: None
 vsphere.autostart = lambda b, name, moid=None: vsphere.Autostart(True, "esx-01.example.com", True)
 vsphere.set_autostart = lambda b, name, moid, on: vsphere.Autostart(on, "esx-01.example.com", True)
@@ -297,6 +308,16 @@ proxmox.inventory = lambda *a, **kw: {
     "about": "Proxmox VE 9.2 (simulated for screenshots)", "nodes": [_pve_node(n) for n in PVE_NODES],
     "pools": ["portal"], "privileges": sorted([*proxmox.PRIVILEGES, "VM.GuestAgent.Audit"]),
     "missing_privileges": []}
+
+
+def _pve_datastores(b, location=None, fresh=False):
+    by_name = {st["name"]: st for st in _pve_node(location or b.cfg.proxmox_node)["storages"] if "images" in st["content"]}
+    return [proxmox.Datastore(n, by_name[n]["free_gb"], by_name[n]["capacity_gb"], by_name[n]["type"],
+                              by_name[n]["shared"], n == b.cfg.proxmox_storage)
+            for n in proxmox.allowed_datastores(b) if n in by_name]
+
+
+proxmox.datastores = _pve_datastores
 proxmox.power = lambda b, name, action, vm_id=None: None
 proxmox.autostart = lambda b, name, vm_id=None: proxmox.Autostart(True, NODE.get(name, "pve-01"), True)
 proxmox.set_autostart = lambda b, name, vm_id, on: proxmox.Autostart(on, NODE.get(name, "pve-01"), True)

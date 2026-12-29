@@ -66,7 +66,7 @@
     f: key, label, hint, rows (routes_backends.store_row), locked, value, empty. -#}
 {% macro stores(f, kind="checkbox") -%}
 <fieldset class="field store-field">
-  <legend class="label">{{ f.label }}</legend>
+  <legend class="label {{ 'sr-only' if f.hide_label }}">{{ f.label }}</legend>
   {% if f.locked %}
     <p class="store-locked">{{ f.value | join(", ") if f.value else "None" }}</p>
     <span class="hint lock">Set by the environment ({{ f.key | upper }})</span>
@@ -79,15 +79,17 @@
       <li class="store {{ 'is-default' if r.default and kind == 'checkbox' }} {{ 'is-missing' if r.missing }}">
         <label>
           <input type="{{ kind }}" name="{{ f.key }}" value="{{ r.name }}" {% if r.checked %}checked{% endif %}
-                 {% if (r.default and kind == "checkbox") or r.disabled %}disabled{% endif %}>
+                 {% if (r.default and kind == "checkbox") or r.disabled %}disabled{% endif %}
+                 {% if r.room is not none %}data-room="{{ r.room }}"{% endif %}{% if r.disabled %} data-unusable{% endif %}>
           <span class="store-what">
-            <span class="store-name">{{ r.name }}</span>{% if r.default %} <span class="badge default plain">Default</span>{% endif %}
+            <span class="store-name">{{ r.label or r.name }}</span>{% if r.default %} <span class="badge default plain">Default</span>{% endif %}
             {% if r.detail %}<span class="store-detail">{{ r.detail }}</span>{% endif %}
           </span>
           {{ store_space(r) }}
         </label>
         {% if r.missing %}<span class="hint lock">{{ r.missing }}{% if kind == "checkbox" %}: untick it to remove it{% endif %}</span>
         {% elif r.note %}<span class="hint lock">{{ r.note }}</span>{% endif %}
+        {% if r.room is not none %}<span class="hint lock" data-room-hint hidden></span>{% endif %}
       </li>
       {% endfor %}
     </ul>

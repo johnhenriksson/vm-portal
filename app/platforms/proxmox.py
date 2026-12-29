@@ -66,6 +66,8 @@ REQUIRED = ("proxmox_server", "proxmox_token_id", "proxmox_token_secret", "proxm
             "proxmox_iso_storage", "proxmox_bridge")
 PACKER_SOURCE = "proxmox-iso"
 LOCATION_LABEL = "Node"
+DATASTORE_LABEL = "Storage"
+DATASTORE_AUTO = "proxmox_storage_auto"
 
 TIMEOUT = 15
 CONNECT_TIMEOUT = 5     # an unreachable host fails this fast; answers still get TIMEOUT

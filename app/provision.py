@@ -43,6 +43,7 @@ class VMRequest:
     backend_id: int | None = None               # the backend it goes on (backends.py)
     location: str | None = None                 # where on the backend (a Proxmox node); None = its default
     datastore: str | None = None                # the datastore for its disks (resolved, never "auto"); None = default
+    placement_note: str = ""                    # for the job log, e.g. that the datastore ends up nearly full
     # How the guest hands its first-boot result back, when the platform needs the guest's help
     # (Platform.FIRSTBOOT_REPORT: "guestinfo" on vSphere). None: the platform reads it itself.
     firstboot_report: str | None = None
@@ -215,7 +216,10 @@ def create(req: VMRequest, owner_id: int | None = None) -> int:
         values = tfvars(req, b)
         values.update(await pf.before_create(b, req, d, log))
         tfvars_path.write_text(json.dumps(values, indent=2))
-        log.step(f"Cloning {req.template} -> {req.name}")
+        noun = pf.DATASTORE_LABEL.lower()
+        log.step(f"Cloning {req.template} -> {req.name} (disk on {noun} {values.get('datastore', '?')})")
+        if req.placement_note:
+            log.write(f"Note: {req.placement_note}\n")
         await log.run([TOFU, "apply", "-no-color", "-input=false", "-auto-approve"], cwd=d, env=env)
         out = await _output(d, b)
         # OpenTofu's "default IP" can be IPv6 link-local before the guest has its IPv4.

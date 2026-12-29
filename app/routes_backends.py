@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
-from . import backends, feedback
+from . import backends, datastores, feedback
 from .auth import require_admin
 from .config import BACKEND_SECRETS, POOL_FIELDS, BackendFields
 from .platforms import PLATFORMS
@@ -103,27 +103,6 @@ def _names(value) -> list[str]:
     return [x for x in value or [] if isinstance(x, str) and x]
 
 
-def usage(free_gb: int, capacity_gb: int) -> int:
-    """Percent used, 0-100 (0 when the capacity is unknown)."""
-    if not capacity_gb:
-        return 0
-    return max(0, min(100, round(100 * (capacity_gb - free_gb) / capacity_gb)))
-
-
-FULL_PERCENT = 85   # from here a datastore shows as nearly full
-
-
-def store_row(name: str, *, free_gb: int | None, capacity_gb: int | None, detail: str, checked: bool,
-              default: bool = False, missing: str = "", note: str = "") -> dict:
-    """One datastore in a list of them (settings checklist, create form): its space and what
-    it is. missing: why it can't be used (it isn't there); note: a caveat."""
-    known = capacity_gb is not None and free_gb is not None
-    used = usage(free_gb, capacity_gb) if known else None
-    return {"name": name, "free_gb": free_gb, "capacity_gb": capacity_gb, "used": used, "detail": detail,
-            "checked": checked, "default": default, "missing": missing, "note": note,
-            "full": used is not None and used >= FULL_PERCENT}
-
-
 def stores_field(b, key: str, rows: list[dict], *, label: str, hint: str, empty: str = "") -> dict:
     return {"widget": "stores", "key": key, "label": label, "hint": hint,
             "rows": rows, "locked": key in b.locked, "empty": empty,
@@ -200,13 +179,13 @@ def vsphere_placement(b, inv: dict, chosen: dict) -> list[dict]:
         return {"empty": "Choose…"}
     ds_val = _auto(chosen["vsphere_datastore"], [d["name"] for d in stores])
     extra = _names(chosen["vsphere_datastores"])
-    rows = [store_row(d["name"], free_gb=d["free_gb"], capacity_gb=d["capacity_gb"], detail=d["type"],
+    rows = [datastores.row(d["name"], free_gb=d["free_gb"], capacity_gb=d["capacity_gb"], detail=d["type"],
                       checked=d["name"] == ds_val or d["name"] in extra, default=d["name"] == ds_val,
                       note="" if d.get("allocate", True) is not False else
                       "This user may not create disks here (Datastore > Allocate space)")
             for d in stores]
     known = {d["name"] for d in stores}
-    rows += [store_row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
+    rows += [datastores.row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
                        missing=f"Not found in cluster {cl['name']}" if cl else "Not found in vCenter")
              for n in extra if n not in known and n != ds_val]
     return [
@@ -341,9 +320,9 @@ def proxmox_store_rows(inv: dict, chosen: dict) -> list[dict]:
             note = "The API token may not create disks here (Datastore.AllocateSpace)"
         elif not st["shared"] and len(where) < len(allowed):
             note = f"Not on {_and([n for n in allowed if n not in where])}: VMs there can't use it"
-        rows.append(store_row(name, free_gb=st["free_gb"], capacity_gb=st["capacity_gb"], detail=kind,
+        rows.append(datastores.row(name, free_gb=st["free_gb"], capacity_gb=st["capacity_gb"], detail=kind,
                               checked=name == default or name in extra, default=name == default, note=note))
-    rows += [store_row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
+    rows += [datastores.row(n, free_gb=None, capacity_gb=None, detail="", checked=True,
                        missing="Not found on the nodes VMs may go on")
              for n in extra if n not in seen and n != default]
     return rows

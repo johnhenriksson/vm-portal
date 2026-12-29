@@ -6,10 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import backends, config, db, routes_backends, users
+from app import backends, config, datastores, db, provision, routes_backends, users
 from app.backup import archive, collect, restore
 from app.backup.archive import BackupError
 from app.platforms import proxmox, vsphere
+from app.platforms.base import Datastore
 
 from backup_helpers import vc
 from test_proxmox import b as pve_backend, pve  # noqa: F401 - the fake Proxmox API
@@ -249,11 +250,11 @@ def test_proxmox_warns_about_storages_the_token_may_not_fill():
 
 
 def test_space_rows():
-    r = routes_backends.store_row("x", free_gb=10, capacity_gb=100, detail="", checked=False)
+    r = datastores.row("x", free_gb=10, capacity_gb=100, detail="", checked=False)
     assert (r["used"], r["full"]) == (90, True)
-    r = routes_backends.store_row("x", free_gb=0, capacity_gb=0, detail="", checked=False)
+    r = datastores.row("x", free_gb=0, capacity_gb=0, detail="", checked=False)
     assert (r["used"], r["full"]) == (0, False)
-    assert routes_backends.store_row("x", free_gb=None, capacity_gb=None, detail="", checked=True)["used"] is None
+    assert datastores.row("x", free_gb=None, capacity_gb=None, detail="", checked=True)["used"] is None
 
 
 # --- what the platforms report, and where a VM may go (step 3) ------------------------------
@@ -317,3 +318,115 @@ def test_a_vms_variables_name_its_datastore():
     assert provision.tfvars(req, b)["datastore"] == "ssd-01"
     assert provision.tfvars(provision.VMRequest(name="web-01", template="t", cpus=1, memory_mb=1024, disk_gb=20),
                             b)["datastore"] == b.cfg.vsphere_datastore
+
+
+# --- the create form (step 4) -----------------------------------------------------------------
+
+
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKey test@example"
+
+
+@pytest.fixture
+def vc_create(monkeypatch):
+    """The environment's vCenter with one template, three allowed datastores, and creates captured."""
+    b = vc()
+    backends.update(b, {"vsphere_datastores": ["ssd-01", "nfs-1"]}, "t")
+    t = vsphere.VMInfo("ubuntu-2604-docker-20261101-1200", True, disk_gb=20)
+    monkeypatch.setattr(vsphere, "templates", lambda b: [t])
+    monkeypatch.setattr(vsphere, "name_exists", lambda b, name: False)
+    space = {b.cfg.vsphere_datastore: (100, 1000), "ssd-01": (500, 1000), "nfs-1": (900, 1000)}
+    asked = []
+
+    def stores(b, location=None, fresh=False):
+        asked.append(fresh)
+        return [Datastore(n, *space[n], "VMFS", True, n == b.cfg.vsphere_datastore)
+                for n in vsphere.allowed_datastores(b) if n in space]
+    monkeypatch.setattr(vsphere, "datastores", stores)
+    created = []
+    monkeypatch.setattr(provision, "create", lambda req, owner_id=None: created.append(req) or 1)
+    with client() as c:
+        login(c)
+        yield SimpleNamespace(c=c, b=b, t=t, space=space, asked=asked, created=created)
+
+
+def create(env, **kw):
+    data = {"name": "web-01", "template": env.t.name, "cpus": 2, "memory_mb": 2048, "disk_gb": 40,
+            "ssh_keys": KEY, "backend_id": env.b.id, "csrf_token": csrf(env.c, "/vms/new"), **kw}
+    return env.c.post("/vms", data=data, follow_redirects=False)
+
+
+def test_the_create_form_lists_the_datastores(vc_create):
+    page = vc_create.c.get("/vms/new").text
+    assert "Choose a datastore" in page and 'data-sum="datastore"' in page
+    assert re.search(r'value="DS" checked', page)                           # the default, preselected
+    assert 'value="auto"' not in page                                        # not offered by this backend
+    assert 'data-room="850"' in page                                         # nfs-1: 900 free, 50 to spare
+
+
+def test_a_vm_goes_on_the_chosen_datastore(vc_create):
+    env = vc_create
+    r = create(env, datastore="ssd-01")
+    assert r.status_code == 303, r.text
+    assert env.created[-1].datastore == "ssd-01" and env.asked[-1] is True     # space asked afresh
+    assert db.one("SELECT detail FROM audit WHERE action='vm.create'")["detail"].endswith("(datastore ssd-01)")
+    r = create(env)                                                           # nothing chosen: the default
+    assert env.created[-1].datastore == env.b.cfg.vsphere_datastore
+
+
+def test_a_datastore_must_be_allowed_and_have_room(vc_create):
+    env = vc_create
+    r = create(env, datastore="secret-ds")
+    assert r.status_code == 400 and "Datastore &#39;secret-ds&#39; isn&#39;t available" in r.text
+    r = create(env, datastore=env.b.cfg.vsphere_datastore, disk_gb=60)       # 100 free, 50 to spare
+    assert r.status_code == 400 and "too little for a 60 GB disk" in r.text and "Choose another: ssd-01, nfs-1" in r.text
+    r = create(env, datastore="auto")
+    assert r.status_code == 400 and "Choose a datastore" in r.text            # Automatic isn't offered here
+    assert not env.created
+
+
+def test_automatic_picks_the_one_with_most_room(vc_create):
+    env = vc_create
+    backends.update(env.b, {"vsphere_datastore_auto": True}, "t")
+    page = env.c.get("/vms/new").text
+    assert re.search(r'value="auto" checked', page)
+    r = create(env, datastore="auto")
+    assert r.status_code == 303 and env.created[-1].datastore == "nfs-1"
+    env.space["nfs-1"] = (55, 1000)                                           # now too full for 40 GB
+    create(env, datastore="auto")
+    assert env.created[-1].datastore == "ssd-01"
+    r = create(env, datastore="auto", disk_gb=4000)
+    assert r.status_code == 400 and "No datastore has room for a 4,000 GB disk" in r.text
+
+
+def test_one_datastore_is_not_a_choice_but_is_still_checked(vc_create):
+    env = vc_create
+    backends.update(env.b, {"vsphere_datastores": []}, "t")
+    assert "Choose a datastore" not in env.c.get("/vms/new").text
+    r = create(env, disk_gb=80)
+    assert r.status_code == 400 and "too little" in r.text
+    assert create(env, disk_gb=40).status_code == 303
+
+
+def test_the_list_reloads_for_another_node(pve, pve_backend):
+    b = pve_backend
+    backends.update(b, {"proxmox_nodes": ["pve2"], "proxmox_storages": ["local"]}, "t")
+    pve.api["GET /nodes"] = [{"node": "pve1", "status": "online"}, {"node": "pve2", "status": "online"}]
+    pve.api["GET /nodes/pve2/storage"] = []
+    with client() as c:
+        login(c)
+        url = f"/vms/new/datastores?backend={b.id}&disk_gb=20"
+        assert c.get(url + "&location=pve9").status_code == 400
+        r = c.get(url + "&location=pve2")
+        assert r.status_code == 200 and "No storage can take VMs on node pve2" in r.text
+        assert "Not available on node pve2: local-lvm, local." in r.text
+
+
+def test_rules():
+    ds = Datastore("a", free_gb=100, capacity_gb=1000)
+    assert datastores.spare_gb(ds) == 50 and datastores.room_gb(ds) == 50
+    assert datastores.room_gb(Datastore("b", free_gb=3, capacity_gb=10)) == 0
+    assert datastores.warning(Datastore("c", free_gb=200, capacity_gb=1000), 60) == \
+        "Datastore c will be about 86 % full with this disk."
+    assert datastores.warning(Datastore("c", free_gb=500, capacity_gb=1000), 60) == ""
+    tie = [Datastore("x", 500, 1000, default=True), Datastore("y", 500, 1000)]
+    assert datastores.most_free(tie, 10).name == "x"
