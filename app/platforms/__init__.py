@@ -9,7 +9,7 @@ them through its backends (backends.py): named connections, each of one platform
 Add a platform by writing the module and registering it in PLATFORMS.
 """
 from . import proxmox, vsphere
-from .base import Autostart, ConsoleTicket, Platform, VMInfo  # noqa: F401 - the package's public names
+from .base import Autostart, ConsoleTicket, Datastore, Platform, VMInfo  # noqa: F401 - the package's public names
 
 PLATFORMS: dict[str, Platform] = {p.NAME: p for p in (vsphere, proxmox)}
 

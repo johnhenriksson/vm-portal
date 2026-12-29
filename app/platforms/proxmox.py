@@ -46,7 +46,7 @@ import yaml
 from cryptography import x509
 
 from ..config import get_bootstrap, get_settings
-from .base import CREATED_BY, Autostart, ConsoleTicket, VMInfo
+from .base import CREATED_BY, Autostart, ConsoleTicket, Datastore, VMInfo
 
 NAME = "proxmox"
 LABEL = "Proxmox VE"
@@ -285,6 +285,7 @@ _lock = threading.Lock()
 _rows_cache: dict[str, tuple[float, list[dict]]] = {}
 _details: dict[tuple, tuple[float, dict]] = {}
 _iso_cache: dict[str, tuple[float, tuple, list[str]]] = {}
+_stores_cache: dict[str, tuple[float, tuple, list[Datastore]]] = {}
 
 POWER = {"running": "poweredOn", "stopped": "poweredOff"}
 # Interfaces that aren't the VM's own address: loopback, and the bridges and veth pairs
@@ -296,7 +297,7 @@ IPCONFIG_RE = re.compile(r"(?:^|,)ip=(\d{1,3}(?:\.\d{1,3}){3})/\d{1,2}")
 def close(b=None) -> None:
     """Forget what was read with old settings (there's no session to end)."""
     with _lock:
-        for cache in (_rows_cache, _iso_cache):
+        for cache in (_rows_cache, _iso_cache, _stores_cache):
             for k in [k for k in cache if b is None or k.split(":")[0] == str(b.id)]:
                 del cache[k]
         for k in [k for k in _details if b is None or k[0].split(":")[0] == str(b.id)]:
@@ -533,6 +534,41 @@ def list_isos(b) -> list[str]:
 
 def iso_name(iso: str) -> str:
     return iso.split("/")[-1]
+
+
+STORES_SECONDS = 30     # free space shown on the create form; a create asks afresh
+
+
+def allowed_datastores(b) -> list[str]:
+    """The storages the backend's settings allow VM disks on: its own first."""
+    c = b.cfg
+    return list(dict.fromkeys(n for n in [c.proxmox_storage, *c.proxmox_storages] if n))
+
+
+def datastores(b, location: str | None = None, fresh: bool = False) -> list[Datastore]:
+    """The allowed storages on the VM's node (the backend's own unless given) that are
+    active and take disk images, with their space on that node."""
+    node = location or b.cfg.proxmox_node
+    if node not in allowed_nodes(b):
+        raise ValueError(f"{b.name} doesn't put VMs on node {node!r}")
+    allowed = allowed_datastores(b)
+    key = (node, tuple(allowed))
+    with _lock:
+        hit = _stores_cache.get(f"{b.key}:{node}")
+    if not fresh and hit and hit[1] == key and time.monotonic() - hit[0] < STORES_SECONDS:
+        return hit[2]
+    found = {}
+    for st in _get(b, "nodes", node, "storage") or []:
+        name = str(st.get("storage", ""))
+        if (name in allowed and st.get("enabled", 1) and st.get("active", 1)
+                and "images" in str(st.get("content", "")).split(",")):
+            found[name] = Datastore(name=name, free_gb=_gb(st.get("avail")), capacity_gb=_gb(st.get("total")),
+                                    type=str(st.get("type", "")), shared=bool(st.get("shared")),
+                                    default=name == b.cfg.proxmox_storage)
+    out = [found[n] for n in allowed if n in found]
+    with _lock:
+        _stores_cache[f"{b.key}:{node}"] = (time.monotonic(), key, out)
+    return out
 
 
 # --- what the Settings page offers ---------------------------------------------------
@@ -994,11 +1030,14 @@ def locations(b) -> list[str]:
     return [n for n in allowed if n in online]
 
 
-def tf_placement(b, location: str | None = None) -> dict[str, str]:
+def tf_placement(b, location: str | None = None, datastore: str | None = None) -> dict[str, str]:
     c = b.cfg
     if location and location not in allowed_nodes(b):
         raise ValueError(f"{b.name} doesn't put VMs on node {location!r}")
-    return {"node": location or c.proxmox_node, "datastore": c.proxmox_storage, "bridge": c.proxmox_bridge,
+    if datastore and datastore not in allowed_datastores(b):
+        raise ValueError(f"{b.name} doesn't put VMs on storage {datastore!r}")
+    return {"node": location or c.proxmox_node, "datastore": datastore or c.proxmox_storage,
+            "bridge": c.proxmox_bridge,
             "pool": c.proxmox_pool, "vlan": c.proxmox_vlan}
 
 

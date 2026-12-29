@@ -12,6 +12,7 @@ from app.backup.archive import BackupError
 from app.platforms import proxmox, vsphere
 
 from backup_helpers import vc
+from test_proxmox import b as pve_backend, pve  # noqa: F401 - the fake Proxmox API
 from test_web import add_backend, client, csrf, login, no_env_backend
 
 PASS = "correct horse battery staple"
@@ -253,3 +254,66 @@ def test_space_rows():
     r = routes_backends.store_row("x", free_gb=0, capacity_gb=0, detail="", checked=False)
     assert (r["used"], r["full"]) == (0, False)
     assert routes_backends.store_row("x", free_gb=None, capacity_gb=None, detail="", checked=True)["used"] is None
+
+
+# --- what the platforms report, and where a VM may go (step 3) ------------------------------
+
+def test_proxmox_reports_the_allowed_storages_on_the_vms_node(pve, pve_backend):
+    b = pve_backend
+    pve.api["GET /nodes/pve1/storage"].append(
+        {"storage": "nfs-1", "type": "nfs", "content": "images", "avail": 3 * 1024 ** 3, "total": 4 * 1024 ** 3,
+         "active": 1, "enabled": 1, "shared": 1})
+    assert [d.name for d in proxmox.datastores(b)] == ["local-lvm"]          # only the default yet
+    backends.update(b, {"proxmox_storages": ["nfs-1", "off", "local", "ceph"]}, "t")
+    b = backends.get(b.id)
+    assert proxmox.allowed_datastores(b) == ["local-lvm", "nfs-1", "off", "local", "ceph"]
+    stores = proxmox.datastores(b, fresh=True)
+    # off: not active; local: takes no disk images; ceph: not on this node.
+    assert [(d.name, d.free_gb, d.capacity_gb, d.shared, d.default) for d in stores] == [
+        ("local-lvm", 200, 400, False, True), ("nfs-1", 3, 4, True, False)]
+    with pytest.raises(ValueError, match="doesn't put VMs on node"):
+        proxmox.datastores(b, "pve2")
+    assert proxmox.tf_placement(b, None, "nfs-1")["datastore"] == "nfs-1"
+    assert proxmox.tf_placement(b)["datastore"] == "local-lvm"
+    with pytest.raises(ValueError, match="doesn't put VMs on storage 'iso'"):
+        proxmox.tf_placement(b, None, "iso")
+
+
+def test_vcenter_reports_the_allowed_datastores_of_its_cluster(monkeypatch):
+    b = vc()
+    backends.update(b, {"vsphere_datastores": ["ssd-01", "gone", "offline"]}, "t")
+    b = vc()
+
+    def ds(name, accessible=True, shared=True):
+        return SimpleNamespace(summary=SimpleNamespace(name=name, accessible=accessible, type="VMFS",
+                                                       freeSpace=50 * 2**30, capacity=100 * 2**30,
+                                                       multipleHostAccess=shared))
+    calls = []
+
+    def stores(backend):
+        calls.append(1)
+        return [ds("other"), ds("offline", accessible=False), ds("ssd-01", shared=False), ds(b.cfg.vsphere_datastore)]
+    monkeypatch.setattr(vsphere, "_cluster_stores_locked", stores)
+    found = vsphere.datastores(b)
+    assert [(d.name, d.default, d.shared) for d in found] == [(b.cfg.vsphere_datastore, True, True),
+                                                               ("ssd-01", False, False)]
+    vsphere.datastores(b)
+    assert len(calls) == 1                     # briefly cached
+    vsphere.datastores(b, fresh=True)
+    assert len(calls) == 2
+    assert vsphere.tf_placement(b, None, "ssd-01")["datastore"] == "ssd-01"
+    with pytest.raises(ValueError, match="doesn't put VMs on datastore 'other'"):
+        vsphere.tf_placement(b, None, "other")
+    vsphere.close(b)
+
+
+def test_a_vms_variables_name_its_datastore():
+    from app import provision
+    b = vc()
+    backends.update(b, {"vsphere_datastores": ["ssd-01"]}, "t")
+    b = vc()
+    req = provision.VMRequest(name="web-01", template="t", cpus=1, memory_mb=1024, disk_gb=20, backend_id=b.id,
+                              datastore="ssd-01")
+    assert provision.tfvars(req, b)["datastore"] == "ssd-01"
+    assert provision.tfvars(provision.VMRequest(name="web-01", template="t", cpus=1, memory_mb=1024, disk_gb=20),
+                            b)["datastore"] == b.cfg.vsphere_datastore

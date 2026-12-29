@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from . import backends, feedback
 from .auth import require_admin
 from .config import BACKEND_SECRETS, POOL_FIELDS, BackendFields
-from .platforms import PLATFORMS, proxmox
+from .platforms import PLATFORMS
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -337,7 +337,7 @@ def proxmox_store_rows(inv: dict, chosen: dict) -> list[dict]:
         if not st["shared"] and len(allowed) > 1:
             kind += f", on {_and(where)}" if len(where) < len(allowed) else ", local to each node"
         note = ""
-        if proxmox.storage_privilege(perms, name, "Datastore.AllocateSpace") is False:
+        if PLATFORMS["proxmox"].storage_privilege(perms, name, "Datastore.AllocateSpace") is False:
             note = "The API token may not create disks here (Datastore.AllocateSpace)"
         elif not st["shared"] and len(where) < len(allowed):
             note = f"Not on {_and([n for n in allowed if n not in where])}: VMs there can't use it"
@@ -382,7 +382,8 @@ def proxmox_access(inv: dict, chosen: dict) -> list[str]:
     perms = inv.get("permissions")
     wanted = list(dict.fromkeys([chosen.get("proxmox_storage") or "", chosen.get("proxmox_iso_storage") or "",
                                  *_names(chosen.get("proxmox_storages"))]))
-    denied = [n for n in wanted if n and proxmox.storage_privilege(perms, n, "Datastore.AllocateSpace") is False]
+    allowed = PLATFORMS["proxmox"].storage_privilege
+    denied = [n for n in wanted if n and allowed(perms, n, "Datastore.AllocateSpace") is False]
     if denied:
         out.append("The API token may not create disks or files on " + _and(denied) + ". Give it Datastore."
                    "AllocateSpace on /storage (or on each of them) under Datacenter > Permissions.")
