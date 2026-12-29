@@ -6,7 +6,9 @@ showing VM state, powering VMs on/off and setting their autostart. Every call ac
 backend (a vCenter): its connection and caches are kept per backend. All functions are
 blocking: call them with asyncio.to_thread.
 """
+import asyncio
 import hashlib
+import json
 import logging
 import re
 import socket
@@ -619,8 +621,36 @@ def locations(b) -> list[str]:
     return []
 
 
+def vm_datastore(b, moid: str) -> str | None:
+    """The datastore a VM's configuration file is on (what the module's datastore_id is);
+    None when vCenter has no such VM or doesn't say."""
+    with _session(b).lock:
+        vm = vim.VirtualMachine(moid, _connect(b)._stub)
+        try:
+            path = vm.config.files.vmPathName or ""
+        except vmodl.fault.ManagedObjectNotFound:
+            return None
+    m = re.match(r"^\[([^\]]+)\] ", path)
+    return m.group(1) if m else None
+
+
 async def before_change(b, d, log) -> None:
-    return None     # the provider finds a VM by its id wherever vMotion took it
+    """The provider finds a VM by its id wherever vMotion took it; but after a Storage
+    vMotion the datastore in its variables is the old one, and the plan would move the VM
+    back (or fail, that datastore being gone): record the one it's on now."""
+    from .. import provision
+    try:
+        state = json.loads((d / "terraform.tfstate").read_text())
+        tfvars = json.loads((d / "terraform.tfvars.json").read_text())
+    except (OSError, ValueError):
+        return
+    moid = state_vm_id(state) if isinstance(state, dict) else None
+    if not moid or not tfvars.get("datastore"):
+        return
+    now = await asyncio.to_thread(vm_datastore, b, moid)
+    if now and now != tfvars["datastore"]:
+        log.step(f"The VM is on datastore {now} now (it was created on {tfvars['datastore']}): recording that")
+        provision.update_tfvars(d, datastore=now)
 
 
 def tf_placement(b, location: str | None = None, datastore: str | None = None) -> dict[str, str]:

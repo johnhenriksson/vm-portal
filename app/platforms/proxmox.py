@@ -45,7 +45,7 @@ from urllib.parse import quote, urlencode
 import yaml
 from cryptography import x509
 
-from ..config import get_bootstrap, get_settings
+from ..config import PVE_NAME_RE, get_bootstrap, get_settings
 from .base import CREATED_BY, Autostart, ConsoleTicket, Datastore, VMInfo
 
 NAME = "proxmox"
@@ -1081,11 +1081,28 @@ async def before_change(b, d: Path, log) -> None:
         provision.write_private(path, json.dumps(state, indent=2).encode())
     tfvars_path = d / "terraform.tfvars.json"
     try:
-        current = json.loads(tfvars_path.read_text()).get("node")
+        tfvars = json.loads(tfvars_path.read_text())
     except (OSError, ValueError):
         return
-    if current != node:
+    if tfvars.get("node") != node:
         provision.update_tfvars(d, node=node)
+    # A disk moved to another storage since ("Move disk"): the variables say where it is
+    # now, or the plan would move it back (or fail, the old storage being gone).
+    cfg = await asyncio.to_thread(_get, b, "nodes", node, "qemu", vmid, "config")
+    storage = disk_storage(cfg)
+    if storage and tfvars.get("datastore") and tfvars["datastore"] != storage:
+        log.step(f"The VM's disk is on storage {storage} now (it was created on {tfvars['datastore']}): recording that")
+        provision.update_tfvars(d, datastore=storage)
+
+
+def disk_storage(cfg) -> str | None:
+    """The storage of a VM's boot disk (scsi0, as the portal's module creates it) in its
+    config, e.g. "ceph" from "ceph:vm-101-disk-0,size=40G"."""
+    value = cfg.get("scsi0") if isinstance(cfg, dict) else None
+    if not isinstance(value, str) or ":" not in value.split(",")[0]:
+        return None
+    storage = value.split(",")[0].split(":", 1)[0]
+    return storage if PVE_NAME_RE.match(storage) else None
 
 
 def tf_template_facts(values: dict | None) -> dict | None:
