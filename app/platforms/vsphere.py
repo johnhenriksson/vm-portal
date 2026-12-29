@@ -36,7 +36,8 @@ HOST_AUTOSTART_HELP = "An administrator can turn it on in vCenter (the host > Co
 SERVER_FIELD = "vsphere_server"
 SECRET_FIELD = "vsphere_password"
 CONNECTION = ("vsphere_server", "vsphere_user", "vsphere_password", "vsphere_insecure")
-PLACEMENT = ("vsphere_datacenter", "vsphere_cluster", "vsphere_datastore", "vsphere_network", "vsphere_folder")
+PLACEMENT = ("vsphere_datacenter", "vsphere_cluster", "vsphere_datastore", "vsphere_network", "vsphere_folder",
+             "vsphere_datastores", "vsphere_datastore_auto")
 REQUIRED = ("vsphere_server", "vsphere_user", "vsphere_password", "vsphere_datacenter", "vsphere_cluster",
             "vsphere_datastore", "vsphere_network")
 # Packer builds use this source type (see images/README.md).

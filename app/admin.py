@@ -197,7 +197,12 @@ FIELDS: dict[str, dict] = {
                          "hint": "Only for self-signed certificates on a trusted network"},
     "vsphere_datacenter": {"label": "Datacenter"},
     "vsphere_cluster": {"label": "Cluster"},
-    "vsphere_datastore": {"label": "Datastore"},
+    "vsphere_datastore": {"label": "Datastore", "hint": "The default for new VMs, and where templates are built"},
+    "vsphere_datastores": {"label": "More datastores for VMs", "type": "list",
+                           "hint": "Optional, comma separated: other datastores of the cluster users may put a VM on"},
+    "vsphere_datastore_auto": {"label": "Offer \"Automatic\" as the default datastore", "type": "bool",
+                               "hint": "New VMs then go on the allowed datastore with the most free space, "
+                                       "unless the user picks one"},
     "vsphere_network": {"label": "Network (port group)"},
     "vsphere_folder": {"label": "VM folder", "hint": "Optional"},
     "proxmox_server": {"label": "Server", "hint": "Hostname or IP of a Proxmox node, optionally with :port (8006)"},
@@ -209,7 +214,12 @@ FIELDS: dict[str, dict] = {
                             "hint": "Only for Proxmox's own (self-signed) certificate: copy it from the node's "
                                     "System > Certificates. Empty: the certificate must be trusted like any website's"},
     "proxmox_node": {"label": "Node"},
-    "proxmox_storage": {"label": "Storage for VM disks"},
+    "proxmox_storage": {"label": "Storage for VM disks", "hint": "The default for new VMs, and where templates are built"},
+    "proxmox_storages": {"label": "More storages for VM disks", "type": "list",
+                         "hint": "Optional, comma separated: other storages users may put a VM's disks on"},
+    "proxmox_storage_auto": {"label": "Offer \"Automatic\" as the default storage", "type": "bool",
+                             "hint": "New VMs then go on the allowed storage with the most free space on their "
+                                     "node, unless the user picks one"},
     "proxmox_iso_storage": {"label": "Storage for ISO images"},
     "proxmox_bridge": {"label": "Network bridge"},
     "proxmox_pool": {"label": "Resource pool", "hint": "Optional"},

@@ -250,7 +250,8 @@ def create(name: str, kind: str, values: dict, by: str, *, enabled: bool = True,
     cfg = validate(kind, values)
     if db.one("SELECT 1 FROM backends WHERE name=? COLLATE NOCASE", (name,)):
         raise ValueError(f"There's already a backend named {name!r}")
-    plain, secret = _split(kind, {k: getattr(cfg, k) for k in values})
+    defaults = BackendFields()  # only what's off its default is stored (see update)
+    plain, secret = _split(kind, {k: getattr(cfg, k) for k in values if getattr(cfg, k) != getattr(defaults, k)})
     return db.execute("INSERT INTO backends (name, type, enabled, admin_only, from_env, config, secrets, created_at,"
                       " updated_at, updated_by) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
                       (name, kind, int(enabled), int(admin_only), json.dumps(plain), json.dumps(secret),
@@ -285,7 +286,11 @@ def update(b: Backend, changes: dict, by: str, *, name: str | None = None, enabl
     # ever paired with it once the environment stops setting that field.
     new = {k: stored[k] if k in b.locked else getattr(cfg, k)
            for k in merged if k not in b.locked or stored[k] == getattr(b.cfg, k)}
-    changed = sorted(k for k in new if new[k] != stored.get(k, getattr(BackendFields(), k)))
+    # A setting never stored before is only stored once it's off its default: a backup then
+    # names no setting an older portal doesn't know (it refuses those) until one is used.
+    defaults = BackendFields()
+    new = {k: v for k, v in new.items() if k in stored or v != getattr(defaults, k)}
+    changed = sorted(k for k in new if new[k] != stored.get(k, getattr(defaults, k)))
     plain, secret = _split(b.type, new)
     sets, args = ["config=?", "secrets=?", "updated_at=?", "updated_by=?"], [json.dumps(plain), json.dumps(secret),
                                                                            db.now(), by]

@@ -61,7 +61,7 @@ SERVER_FIELD = "proxmox_server"
 SECRET_FIELD = "proxmox_token_secret"
 CONNECTION = ("proxmox_server", "proxmox_token_id", "proxmox_token_secret", "proxmox_fingerprint")
 PLACEMENT = ("proxmox_node", "proxmox_storage", "proxmox_iso_storage", "proxmox_bridge", "proxmox_pool",
-             "proxmox_vlan", "proxmox_nodes")
+             "proxmox_vlan", "proxmox_nodes", "proxmox_storages", "proxmox_storage_auto")
 REQUIRED = ("proxmox_server", "proxmox_token_id", "proxmox_token_secret", "proxmox_node", "proxmox_storage",
             "proxmox_iso_storage", "proxmox_bridge")
 PACKER_SOURCE = "proxmox-iso"
