@@ -7,6 +7,26 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
+## [0.3.1] - 2027-01-02
+
+Updated dependencies.
+
+### Upgrading from 0.3.0
+
+Nothing to do: pull the new image and restart. Backups move freely between 0.3.0
+and 0.3.1.
+
+### Security
+
+- Updated Python dependencies: FastAPI 0.170, uvicorn 0.58, python-multipart
+  0.0.37 and PyYAML 6.0.5. The portal now also answers `HEAD` requests for its
+  pages, as it does `GET`.
+
+### Website
+
+- Updated the Python-Markdown that builds the docs pages, and the GitHub action
+  that uploads the site.
+
 ## [0.3.0] - 2026-12-29
 
 More than one datastore per backend, and fifteen security fixes from a full
@@ -189,7 +209,8 @@ The first release.
   run.
 - One container, published to `ghcr.io` with a signed build provenance attestation.
 
-[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/johnhenriksson/vm-portal/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/johnhenriksson/vm-portal/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/johnhenriksson/vm-portal/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/johnhenriksson/vm-portal/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/johnhenriksson/vm-portal/releases/tag/v0.1.0
