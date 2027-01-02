@@ -22,6 +22,14 @@ You provide:
 - **Licences** for every Windows VM the portal creates, and for the hosts they can
   run on.
 
+The image's other settings, on its page under **Images → Image definitions**:
+
+- **Edition (image index)**: the image in the ISO's `install.wim`. On the
+  evaluation ISO, 2 is Standard and 4 Datacenter, both with Desktop Experience;
+  1 and 3 are Server Core, which this build doesn't support.
+- **Secure Boot** (on by default), **Language**, **Keyboard**, **Formats** and
+  **Time zone** (a Windows time zone id, as `tzutil /l` lists them).
+
 Building the template accepts Microsoft's licence terms for the media: the answer
 file sets `AcceptEula`. Only build it if you accept them.
 
@@ -58,12 +66,20 @@ Providing Windows VMs to other organisations or customers needs a hosting licenc
 
 ## What a VM gets
 
-- An Administrator password, asked for when the VM is created. Windows' rules are
-  checked first, and the portal never stores or shows it.
+- An Administrator password, asked for when the VM is created: 12 to 127
+  characters, with three of upper-case letters, lower-case letters, digits and
+  symbols, and not containing "Administrator". The portal never stores or shows
+  it. Windows takes no password hash, so it reaches the VM in plain text on the
+  seed ISO, which the portal replaces with a clean one once the VM reports its
+  first boot.
 - Your SSH keys for Administrator, through OpenSSH Server.
 - Remote Desktop (with Network Level Authentication) and SSH open. WinRM is off.
 - C: grown to the VM's disk size on first boot.
-- A static IP or DHCP, like Linux VMs. VM names are limited to 15 characters.
+- A static IP or DHCP, like Linux VMs (static IPs haven't been tried on real
+  hardware yet). VM names are limited to 15 characters.
+- SSH host keys of its own. Templates built with vm-portal 0.2.0 kept theirs, so
+  their VMs share them: rebuild the template, and see the 0.3.0 upgrade notes in
+  the [changelog](../CHANGELOG.md) for those VMs.
 
 Docker and the `compose.yaml` box aren't available for Windows images.
 

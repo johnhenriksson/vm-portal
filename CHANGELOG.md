@@ -7,6 +7,23 @@ settings or behaviour; the notes say when, and what to do.
 
 ## [Unreleased]
 
+### Documentation
+
+- The website's docs pages render lists as GitHub does: the Requirements and most
+  of the Proxmox VE setup showed as plain text with dashes. The site build now
+  fails on a link to a section that doesn't exist, and CI builds the docs on
+  every pull request.
+- How to trust vCenter's own CA (`SSL_CERT_FILE`) instead of skipping TLS
+  verification, and that installs from before image definitions kept it
+  skipped: check your vCenter backends.
+- Windows VMs: how the Administrator password reaches the VM, the image's
+  settings, password rules; SECURITY.md covers them too.
+- Corrections: the environment variables (`IP_*`, `DATA_DIR`, list separators,
+  the HTTPS-only escape), Settings tabs, image-definition rules, what's tested,
+  backup contents and version compatibility.
+- Docs pages on phones: the contents at the top, folded, and the Docs link in
+  the header; section links no longer land under the header.
+
 ## [0.3.1] - 2027-01-02
 
 Updated dependencies.

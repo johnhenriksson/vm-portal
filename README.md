@@ -9,9 +9,10 @@ from the same web interface. One portal manages any number of *backends*
 
 - **Create VMs**: pick an image and version, size with sliders, DHCP or a static
   IP from a pool (with a free-IP finder), SSH keys, an optional console password
-  and an optional `compose.yaml` that starts on first boot
+  and, on images with Docker, an optional `compose.yaml` that starts on first
+  boot. Windows VMs get an Administrator password instead
 - **Manage VMs**: power on/off/reboot, **resize** (vCPUs, memory, grow the
-  disk), **autostart** with the host, notes, change owner, destroy, SSH command,
+  disk), **autostart** with the host, notes, change owner (admins), destroy, SSH command,
   and a **browser console** (noVNC) that works without access to the hosts
 - **Images**: a catalog of image definitions (Packer templates): Ubuntu
   26.04 + Docker, Debian 13 + Docker and Rocky Linux 10 are built in, and
@@ -101,41 +102,50 @@ Requirements:
   sees the LAN's ARP table and Packer can reach build VMs. Debian builds also
   need the build VM to reach the Docker host on a TCP port between 8000 and 9000
   (Packer's HTTP server for the preseed file); open that range in the host's
-  firewall if it has one.
+  firewall if it has one. If build VMs reach the Docker host by another address
+  than the one it uses to reach the backend, set it under **Settings → Images →
+  Build HTTP address**.
 - vCenter 7 or 8 and a service account, and/or Proxmox VE 8 or 9 and an API
   token (see below). Installer ISOs on a datastore or the ISO storage.
 - Behind HTTPS (a reverse proxy) for anything but a lab; then turn on
   **Settings → Security → HTTPS only** from an HTTPS connection.
 
-Everything is configured on the **Settings** page: backends, VM
+Everything is configured on the **Settings** page: backends (each can be
+disabled, which stops new VMs and builds on it but keeps managing its VMs), VM
 defaults, SSH keys, images (including whether admins may edit image definitions
-in the browser), security (HTTPS only), users and the audit log. The **System**
-tab shows the few values that have to come from the environment, because they're
-needed before the database can be opened. Optional environment variables (`.env`):
+in the browser, and the build key, which can be regenerated), security (HTTPS
+only), users, backups and the audit log. The **System** tab shows the few values
+that have to come from the environment, because they're needed before the
+database can be opened. A setting given in the environment is shown read-only;
+**Import from environment** copies such values into the portal's encrypted
+settings, so they can then be removed from `.env`. Optional environment
+variables (`.env`):
 
 | Variable | Purpose |
 |---|---|
 | `PORT` | Listen port (default 8080) |
 | `ENCRYPTION_KEY` | Key for stored secrets; keeps it out of the data volume |
 | `SECRET_KEY` | Session signing key (generated if unset) |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Create the first admin without the setup token |
-| `PACKER_SSH_KEY` | Use your own build key instead of the generated one |
+| `DATA_DIR` | Where the database, keys, state and logs live (default `/data`, the data volume) |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Create the first admin without the setup token (username default `admin`) |
+| `PACKER_SSH_KEY` | Path to your own private build key, instead of the generated one |
 | `FORWARDED_ALLOW_IPS` | Reverse proxies trusted for `X-Forwarded-*` (default `127.0.0.1`) |
 | `BACKUP_DIR` | Where scheduled backups go (default `/backups`; mount another disk there) |
 | `BACKUP_MAX_MB` | Largest backup the portal writes, uploads or restores (default 512) |
-| `VSPHERE_*`, `PROXMOX_*`, `IP_POOL_*` … | Describe one vCenter and/or one Proxmox VE backend (e.g. `VSPHERE_SERVER`, `PROXMOX_TOKEN_SECRET`, `VSPHERE_DATASTORES`); the pool variables apply to them. Shown read-only on the backend's page. More backends are added in the UI |
-| Any setting, e.g. `DEFAULT_CPUS` | Overrides the UI; shown read-only there. Use it to pin security switches such as `ALLOW_IMAGE_EDITING=false` or `HTTPS_ONLY_COOKIES=true` |
+| `VSPHERE_*`, `PROXMOX_*` | Describe one vCenter and/or one Proxmox VE backend (e.g. `VSPHERE_SERVER`, `PROXMOX_TOKEN_SECRET`, `VSPHERE_DATASTORES`). Shown read-only on the backend's page. More backends are added in the UI |
+| `IP_POOL_START`, `IP_POOL_END`, `IP_PREFIX`, `IP_GATEWAY`, `IP_DNS` | The IP pool of those backends (`IP_DNS` comma separated) |
+| Any setting, e.g. `DEFAULT_CPUS` | Overrides the UI; shown read-only there. Use it to pin security switches such as `ALLOW_IMAGE_EDITING=false` or `HTTPS_ONLY_COOKIES=true`. Lists: `DEFAULT_SSH_KEYS` separated by `\|`, `BACKUP_RECIPIENTS` by `\|` or `,` |
+| `HTTPS_ONLY_COOKIES=false` | The way back in if HTTPS only was turned on and the portal can't be reached over HTTPS |
 
 The data volume (`portal-data`) holds the database, keys, OpenTofu state and
 logs. The OpenTofu state is how the portal knows which VM on a backend is which,
 so **set up backups** before you rely on the portal.
 
 **Upgrading**: take a backup first, then `git pull && docker compose up -d`.
-What changed is in [CHANGELOG.md](CHANGELOG.md).
-
-Upgrading from a version before backends: the vCenter connection and IP pool
-that were global settings become the first backend, named "vCenter", and every
-existing VM is on it. Nothing else changes.
+`compose.yaml` names one release's image, so pulling the repository is what
+moves you to the next one. Read that release's *Upgrading* notes in
+[CHANGELOG.md](CHANGELOG.md) first: some ask for a step, such as rebuilding a
+template.
 
 ## Backup and restore
 
@@ -172,6 +182,13 @@ See [`SECURITY.md`](SECURITY.md) for the threat model and how to report issues.
 - **Secrets** (a vCenter password, a Proxmox API token secret) are encrypted with
   Fernet and never sent back to the browser. Changing a backend's server requires
   re-entering its secret; one set in the environment never goes to another server.
+- **TLS**: Proxmox VE certificates are pinned or verified, never skipped (see
+  [Proxmox VE](#proxmox-ve)). vCenter's is verified against the container's
+  trusted CAs unless the backend's **Skip TLS certificate verification** is on;
+  that switch turns verification off for the portal, OpenTofu and Packer alike.
+  Installs upgraded from before image definitions existed kept it on (the audit
+  log says so): check each vCenter backend. See
+  [vCenter certificate](#vcenter-certificate) for trusting vCenter's own CA.
 - **Forms** are CSRF-protected; responses carry a strict Content Security Policy
   (no inline scripts), `X-Frame-Options: DENY` and `no-store`.
 - **Console**: the portal fetches a one-time ticket and relays the connection:
@@ -180,14 +197,21 @@ See [`SECURITY.md`](SECURITY.md) for the threat model and how to report issues.
   trusted) certificate, and the portal answers the VNC password itself.
   Browsers never reach the hosts or see a ticket. At most 3 consoles per user,
   8 hours each; sessions end when access is revoked.
-- **VMs** are SSH key-only. The optional console password is stored only as a
-  bcrypt hash in cloud-init (SSH stays key-only); cloud-init data is marked
+- **Linux VMs** are SSH key-only. The optional console password is stored only
+  as a bcrypt hash in cloud-init (SSH stays key-only); cloud-init data is marked
   sensitive and, after the first boot, redacted from vCenter or replaced on
   Proxmox by a seed without keys, hash or compose file.
+- **Windows VMs** take no password hash, so the Administrator password reaches
+  the VM in plain text on the seed ISO. The portal never stores it, and replaces
+  the seed with a clean one once the VM reports its first boot; until then anyone
+  who can read the ISO storage can read it. Remote Desktop (with NLA) and SSH
+  are open; see [docs/windows.md](docs/windows.md).
 - **Templates** contain no SSH keys: the build key the portal generates is
   removed at the end of every build.
 - **Processes**: OpenTofu and Packer run with a minimal environment, never the
-  portal's own secrets, and only the secret of the backend they work on. The container runs as uid 1000 with only `NET_RAW`.
+  portal's own secrets, and only the secret of the backend they work on. The
+  image runs as uid 1000; the shipped `compose.yaml` also drops every capability
+  but `NET_RAW` (set the same `cap_drop` and `cap_add` if you run it another way).
 - **Image editing** is off by default. Packer definitions are code (they can
   run commands in the container), so only turn it on (Settings → Images, which
   asks for your password) if you trust every admin with that. Every change is
@@ -252,6 +276,46 @@ Don't use `administrator@vsphere.local`. Create a user such as
 Assign it on the datacenter (propagate to children). Packer builds need the same
 permissions plus upload access to the datastore with the ISOs.
 
+Tested on vCenter with one host and four datastores: template builds of the three
+Linux images, creating VMs on each datastore, Automatic, Storage vMotion followed
+by a resize and a destroy, the console and first-boot results. Datastores that
+only some hosts of a cluster can reach have only run against a simulated API so
+far.
+
+### vCenter certificate
+
+vCenter's certificate is normally signed by its own CA (VMCA), which the
+container doesn't trust, so a new vCenter backend fails with a certificate
+error. Don't turn on *Skip TLS certificate verification*; give the container a
+CA bundle that includes vCenter's root instead. The portal (Python), OpenTofu
+and Packer all read `SSL_CERT_FILE`:
+
+```sh
+# vCenter's root CA certificates, from its public download page
+curl -sko certs.zip https://<vcenter>/certs/download.zip
+python3 -c "import zipfile; zipfile.ZipFile('certs.zip').extractall('.')"
+# the container's own CAs, plus vCenter's
+docker compose run --rm --no-deps --entrypoint cat portal /etc/ssl/certs/ca-certificates.crt > ca-bundle.pem
+cat certs/lin/*.0 >> ca-bundle.pem
+```
+
+Check the fingerprint of the root you downloaded against vCenter's (*Administration
+→ Certificates → Certificate Management → Trusted Root Certificates*), then mount
+the bundle, in a `compose.override.yaml` next to `compose.yaml` so pulling the
+repository doesn't touch it:
+
+```yaml
+services:
+  portal:
+    environment:
+      SSL_CERT_FILE: /etc/vm-portal/ca-bundle.pem
+    volumes:
+      - ./ca-bundle.pem:/etc/vm-portal/ca-bundle.pem:ro
+```
+
+`docker compose up -d`, then turn the switch off on the backend's page. Build
+the bundle again after an upgrade, so it carries the new image's CAs.
+
 ### Autostart
 
 New VMs start with their ESXi host (the box on the create form is ticked by
@@ -284,8 +348,9 @@ could see those log lines. The VM needs no route to the portal. Templates withou
 
 ## Proxmox VE
 
-Tested on a single node running Proxmox VE 9.2: template builds of all three
-images, creating VMs with DHCP and static addresses, the console, power, resize,
+Tested on a single node running Proxmox VE 9.2: template builds of the three
+Linux images and Windows Server 2025, creating VMs with DHCP and static addresses
+(on Windows only DHCP so far), the console, power, resize,
 autostart, destroy and backups, and several storages for VM disks. Clusters with
 several nodes and VLAN tags have only run against a simulated API so far.
 
@@ -329,7 +394,8 @@ more nodes (`PROXMOX_NODES`, comma separated) and more storages for VM disks
   its user, and gets nothing until it has a role of its own. This gives the role
   on the whole cluster (`/`); to narrow it, give it on the storages
   (`/storage/<name>`), the bridge, the node (`/nodes/<name>`) and a pool
-  (`/pool/<name>`, plus `Pool.Allocate`) instead. Without permissions the token
+  (`/pool/<name>`) instead. With a pool set on the backend, add `Pool.Allocate` to
+  the role either way. Without permissions the token
   still connects but sees no storages or bridges; the backend page says so.
 - **Certificate**: Proxmox's own certificate is signed by the cluster's CA,
   which nothing else trusts. The portal never turns verification off: paste the
@@ -397,16 +463,17 @@ backends. It needs `.venv/bin/playwright install chromium` once; where Chromium
 doesn't start, `tests/ui/run-in-docker.sh` runs it in Playwright's image.
 Without a browser those tests are skipped.
 
-Provisioning and builds also need `tofu` (or `terraform`), `packer` and
-`xorriso` on the PATH. Layout:
+Provisioning and builds also need `tofu` (or `terraform`, or whatever
+`IAC_BINARY` names), `packer` and `xorriso` on the PATH. Layout:
 
 ```
 app/            FastAPI app (routes, jobs, backends, backup/, guests/, platforms/, templates/, static/)
-docs/           backup and restore guide
+docs/           the guides published on the website (backup, Windows) and brand.md
+site/           the website and its build (site/README.md)
+build/          release signing keys the Dockerfile verifies tools with, and check-image.sh
 images/         built-in image definitions (Packer + image.yaml)
 terraform/vm/   the OpenTofu module that clones a VM on vSphere
 terraform/proxmox/  the same for Proxmox VE
-build/keys/     release signing keys the Dockerfile verifies tools with
 tests/          pytest suite
 ```
 
@@ -424,8 +491,10 @@ gh attestation verify oci://ghcr.io/<owner>/vm-portal:<version> --repo <owner>/v
 
 To release: move the changes under *Unreleased* in `CHANGELOG.md` to a new
 version, set the same version in `app/__init__.py` and in `compose.yaml`'s
-image, merge, then push the tag. The workflow refuses a tag that doesn't match
-all three.
+image, merge, then push the tag. The workflow refuses a tag unless
+`app/__init__.py`, `compose.yaml` and a dated `## [X.Y.Z] - YYYY-MM-DD` section in
+`CHANGELOG.md` all match it; it then pushes the image as `X.Y.Z` and `latest` and
+creates the GitHub release from that section.
 
 ## Website
 

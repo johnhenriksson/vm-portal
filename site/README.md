@@ -19,7 +19,7 @@ push to `main`. Plain HTML and CSS: no scripts, nothing loaded from other sites.
   pixel versions, so phones don't download the full 2720-pixel image.
   Not in git: the Pages workflow takes them fresh from each pushed commit.
 - `screenshots/`, `video/`: the tools that make `img/`. They're not published.
-- `requirements.txt`: Python-Markdown for `build.py`, pinned by hash.
+- `requirements.txt`: markdown-it-py (CommonMark, as GitHub renders it) for `build.py`, pinned by hash.
 
 Each page has its own title and description (what search results show), a canonical
 address, and structured data (JSON-LD, never run as a script). Keep the claims on the pages
@@ -87,14 +87,28 @@ page's "See it in action" section; the square and tall ones are only made locall
 
 | File | Shape | Length | For |
 |---|---|---|---|
-| `vm-portal-wide.mp4` | 1920×1080, 16:9 | about 55 s | the website, YouTube |
+| `vm-portal-wide.mp4` | 1920×1080, 16:9 | about 80 s | the website, YouTube |
 | `vm-portal-square.mp4` | 1080×1080, 1:1 | about 35 s | LinkedIn, X, Mastodon, Instagram feed |
 | `vm-portal-tall.mp4` | 1080×1920, 9:16 | about 35 s | Reels, Shorts, TikTok |
 
 The square and tall cuts show the portal's phone layout, zoomed in, so it's
-readable on a phone. The end card shows this checkout's GitHub remote. Captions
+readable on a phone. The end card points to vm-portal.com. Captions
 are in `record.py` (`tour()`). Needs Docker and the project's `.venv`; takes a few
 minutes per video. The videos aren't in git.
+
+### Getting-started video
+
+A longer, narrated tour for YouTube, from a fresh install to Windows Server and
+backups: `site/video/tour.sh OUT_DIR [AUDIO_DIR]`. The narration is in
+`tour.md`, one scene per section, and each scene lasts as long as its narration.
+It writes `vm-portal-getting-started.mp4` (and a `.jpg`), `tour.srt` subtitles,
+`chapters.txt` for YouTube and `shots/*.png` for a blog post.
+
+Without `AUDIO_DIR` it makes a draft with the subtitles drawn in. The voice comes
+from `site/video/narrate.py AUDIO_DIR`, with ElevenLabs: it reads
+`ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` from the environment only (never
+put the key in a file or on the command line), and only remakes scenes whose
+text changed.
 
 ## First deploy
 

@@ -10,7 +10,7 @@
 - Writes sitemap.xml, each page dated by the last commit that changed its source.
 
 Addresses are written as https://OWNER.github.io/vm-portal/ and github.com/OWNER/vm-portal;
-the Pages workflow replaces them with the real ones afterwards. Needs Python-Markdown
+the Pages workflow replaces them with the real ones afterwards. Needs markdown-it-py
 (site/requirements.txt) and git. Nothing here runs in the browser: the output is plain HTML.
 """
 from __future__ import annotations
@@ -25,7 +25,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import markdown
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -108,7 +109,8 @@ def layout(page: Page, main: str, *, extra_head: str = "") -> str:
     ld = json.dumps({"@context": "https://schema.org", "@type": "BreadcrumbList",
                      "itemListElement": crumbs}, indent=2).replace("</", "<\\/")
     nav = "\n".join(
-        f'      <a href="{BASE}{p}"{" aria-current=\"page\"" if page.path.startswith(p) else ""}>{name}</a>'
+        f'      <a href="{BASE}{p}"{" class=\"keep\"" if p == "docs/" else ""}'
+        f'{" aria-current=\"page\"" if page.path.startswith(p) else ""}>{name}</a>'
         for p, name in NAV)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -206,71 +208,139 @@ def rewrite_link(href: str, source: str) -> str:
     return f"{REPO}/{kind}/main/{target}" + (f"#{frag}" if frag else "")
 
 
-# Python-Markdown's fenced_code only sees fences at the start of a line. A fence indented in a
-# list item (the README's pveum commands, a step of the backup guide) came out as one line of
-# inline code. Render those blocks here and hand Markdown the finished <pre> in their place.
-NESTED_FENCE = re.compile(r"^(?P<indent>[ \t]+)(?P<fence>`{3,})(?P<lang>[\w+-]*)[ \t]*\n"
-                          r"(?P<code>.*?)^(?P=indent)(?P=fence)[ \t]*$", re.M | re.S)
+def plain(inline) -> str:
+    """A heading's text without its Markdown: what its anchor and contents entry are made from."""
+    return "".join(c.content for c in (inline.children or []) if c.type in ("text", "code_inline"))
 
 
-class NestedFences(markdown.preprocessors.Preprocessor):
-    def run(self, lines: list[str]) -> list[str]:
-        def block(m: re.Match) -> str:
-            indent = m["indent"]
-            code = "\n".join(line[len(indent):] if line.startswith(indent) else line.lstrip()
-                             for line in m["code"].rstrip("\n").split("\n"))
-            lang = f' class="language-{m["lang"]}"' if m["lang"] else ""
-            return indent + self.md.htmlStash.store(f"<pre><code{lang}>{esc(code)}\n</code></pre>")
-        return NESTED_FENCE.sub(block, "\n".join(lines)).split("\n")
+def github_slug(text: str, seen: dict[str, int]) -> str:
+    """The id GitHub gives a heading, so #links work the same on the site and on GitHub:
+    lower case, punctuation other than - and _ dropped, spaces to -, repeats numbered -1, -2."""
+    slug = re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+    n = seen.get(slug, 0)
+    seen[slug] = n + 1
+    return slug if n == 0 else f"{slug}-{n}"
 
 
 def unrendered_fences(body: str) -> list[str]:
-    """Code blocks Markdown didn't recognise: inline code that still starts with a fence's
-    language word and a line break, or a fence left in the text."""
-    return re.findall(r"<code>(?:sh|bash|yaml|json|ini|text|console|hcl)\n[^<]{0,60}", body) + \
-        re.findall(r"^.{0,60}```.*$", re.sub(r"<pre>.*?</pre>", "", body, flags=re.S), re.M)
+    """A code fence left in the text: Markdown didn't see it as a code block."""
+    return re.findall(r"^.{0,60}```.*$", re.sub(r"<pre>.*?</pre>", "", body, flags=re.S), re.M)
 
 
-def render_doc(page: Page) -> str:
+@dataclass
+class Doc:
+    page: Page
+    html: str
+    ids: set[str]
+    links: list[str]   # every href in the body, after rewriting
+
+
+# CommonMark, as GitHub renders it (lists need no blank line before them, nested lists two
+# spaces in), plus tables. Raw HTML in the Markdown is shown as text, never passed through:
+# these documents are the project's own and the CSP blocks scripts anyway.
+MD = MarkdownIt("commonmark", {"html": False}).enable("table")
+
+
+def render_doc(page: Page) -> Doc:
     text = (ROOT / page.source).read_text(encoding="utf-8")
     if page.source == "README.md":
         text = strip_sections(text, README_SKIP)
         text = text.replace("git clone <this repository> vm-portal", f"git clone {REPO} vm-portal")
     if page.heading:
         text = re.sub(r"\A# .*\n", f"# {page.heading}\n", text)
-    md = markdown.Markdown(extensions=["fenced_code", "tables", "toc", "sane_lists"],
-                           extension_configs={"toc": {"permalink": "#", "permalink_title": "Link to this section"}},
-                           output_format="html")
-    # Markdown can contain raw HTML; these documents are the project's own, and the CSP blocks
-    # scripts anyway, but escape it rather than pass it through.
-    md.preprocessors.deregister("html_block")
-    md.inlinePatterns.deregister("html")
-    md.preprocessors.register(NestedFences(md), "nested_fences", 27)   # after whitespace (30), before fences (25)
-    body = md.convert(text)
+    env: dict = {}
+    tokens = MD.parse(text, env)
+    seen: dict[str, int] = {}
+    toc: list[tuple[int, str, str]] = []
+    for i, t in enumerate(tokens):
+        if t.type != "heading_open":
+            continue
+        inline, level = tokens[i + 1], int(t.tag[1])
+        name = plain(inline)
+        slug = github_slug(name, seen)
+        t.attrSet("id", slug)
+        if level >= 2:
+            link = Token("html_inline", "", 0)
+            link.content = f' <a class="headerlink" href="#{slug}" title="Link to this section">#</a>'
+            inline.children = [*(inline.children or []), link]
+        if level in (2, 3):
+            toc.append((level, slug, name))
+    body = MD.renderer.render(tokens, MD.options, env)
     if bad := unrendered_fences(body):
         sys.exit(f"{page.source}: a code block wasn't rendered as one: {bad[0]!r}")
-    body = re.sub(r'(<h1[^>]*>.*?)<a class="headerlink"[^>]*>#</a>(</h1>)', r"\1\2", body, count=1)
-    body = re.sub(r'href="([^"]*)"',
-                  lambda m: f'href="{esc(rewrite_link(html.unescape(m.group(1)), page.source))}"', body)
-    toc = "".join(f'<li><a href="#{esc(t["id"])}">{t["name"]}</a></li>'
-                  for h1 in md.toc_tokens for t in h1.get("children", []))
+    links: list[str] = []
+
+    def fix(m: re.Match) -> str:
+        href = rewrite_link(html.unescape(m.group(1)), page.source)
+        links.append(href)
+        return f'href="{esc(href)}"'
+    body = re.sub(r'href="([^"]*)"', fix, body)
+    contents = toc_html(toc)
     others = "".join(f'<li><a href="{BASE}{d.path}"{" aria-current=\"page\"" if d is page else ""}>{esc(d.label or d.crumb)}</a></li>'
                      for d in DOCS)
     edit = f"{REPO}/blob/main/{page.source}"
     main = f"""<main id="main" class="section">
   <div class="wrap doc-grid">
-    <aside class="doc-side" aria-label="Documentation">
-      <p class="doc-side-title">Documentation</p>
-      <ul class="doc-pages">{others}</ul>
-      {f'<div class="doc-toc"><p class="doc-side-title">On this page</p><ul>{toc}</ul></div>' if toc else ''}
+    <aside class="doc-side">
+      <nav aria-label="Documentation">
+        <p class="doc-side-title">Documentation</p>
+        <ul class="doc-pages">{others}</ul>
+      </nav>
+      {f'<nav class="doc-toc" aria-label="On this page"><p class="doc-side-title">On this page</p>{contents}</nav>' if contents else ''}
     </aside>
     <article class="doc">
+<!--email_off-->
+{f'<details class="doc-toc-small"><summary>On this page</summary>{contents}</details>' if contents else ''}
 {body}
+<!--/email_off-->
       <p class="doc-source fine">This page is made from <a href="{edit}">{esc(page.source)}</a> in the repository.</p>
     </article>
   </div>
 </main>"""
-    return layout(page, main)
+    return Doc(page, layout(page, main), set(seen_ids(tokens)), links)
+
+
+def seen_ids(tokens) -> list[str]:
+    return [t.attrGet("id") for t in tokens if t.type == "heading_open" and t.attrGet("id")]
+
+
+def toc_html(toc: list[tuple[int, str, str]]) -> str:
+    """Level-2 headings, each with its level-3 ones nested under it."""
+    out, open_sub = [], False
+    for level, slug, name in toc:
+        item = f'<a href="#{esc(slug)}">{esc(name)}</a>'
+        if level == 3 and out:
+            if not open_sub:
+                out[-1] = out[-1].removesuffix("</li>") + "<ul>"
+                open_sub = True
+            out.append(f"<li>{item}</li>")
+            continue
+        if open_sub:
+            out.append("</ul></li>")
+            open_sub = False
+        out.append(f"<li>{item}</li>")
+    if open_sub:
+        out.append("</ul></li>")
+    return f"<ul>{''.join(out)}</ul>" if out else ""
+
+
+def check_links(docs: list[Doc]) -> list[str]:
+    """Links to a section that doesn't exist, on the same page or another docs page."""
+    ids = {d.page.path: d.ids for d in docs}
+    bad = []
+    for d in docs:
+        for href in d.links:
+            if href.startswith("#"):
+                path, frag = d.page.path, href[1:]
+            elif href.startswith(BASE) and "#" in href:
+                path, _, frag = href[len(BASE):].partition("#")
+            else:
+                continue
+            if path in ids and frag not in ids[path]:
+                bad.append(f"{d.page.source}: {href}")
+            elif path.startswith("docs/") and path not in ids:
+                bad.append(f"{d.page.source}: {href} (no such page)")
+    return bad
 
 
 # --- assembling ----------------------------------------------------------------------------
@@ -313,8 +383,11 @@ def build(out: Path) -> None:
     for page in PAGES:
         main = (ROOT / page.source).read_text(encoding="utf-8").replace("{BASE}", BASE).replace("{REPO}", REPO)
         write(out, page.path, layout(page, main))
-    for page in DOCS:
-        write(out, page.path, render_doc(page))
+    docs = [render_doc(page) for page in DOCS]
+    if bad := check_links(docs):
+        sys.exit("Links to a section that doesn't exist:\n  " + "\n  ".join(bad))
+    for d in docs:
+        write(out, d.page.path, d.html)
     (out / "sitemap.xml").write_text(sitemap([HOME, *PAGES, *DOCS]), encoding="utf-8")
 
 

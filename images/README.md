@@ -21,12 +21,18 @@ and start builds.
   editing turned on (Settings → Images), admins create one from any existing
   definition (**Images → Image definitions → New image definition**) and edit
   its files in the browser. Saving runs `packer validate`; every change is
-  audited and snapshotted, and can be restored.
+  audited and snapshotted, and can be restored. The editor takes plain names
+  (letters, digits, `.`, `_`, `-`) at most 4 folders deep, at most 100 files,
+  256 KB a file and 2 MB in all, and only the file types Packer definitions use
+  (`.pkr.hcl`, `.hcl`, `.pkrtpl`, `.json`, `.yaml`, `.sh`, `.ps1`, `.cfg`, `.ks`,
+  `.xml`, … and cloud-init's `user-data`, `meta-data`, `network-config`).
+  Variable files (`*.pkrvars.*`) are refused, because they tend to hold
+  credentials; files the editor wouldn't take aren't in backups either.
 
 ## Layout
 
 ```
-images/<id>/                  id: lowercase letters, digits, '.', '-'
+images/<id>/                  id: 2-48 lowercase letters, digits, '.', '-'; starts with a letter or digit
   image.yaml                  the manifest (below)
   *.pkr.hcl                   the Packer template (any layout Packer accepts)
   http/ files/ scripts/ …     whatever the template needs
@@ -57,6 +63,23 @@ parameters:                            # extra Packer variables admins can set
     match: "virtio-win*.iso"           # preselects the newest match; no default
 ```
 
+The portal refuses a manifest it doesn't understand, with the reason, on the
+Image definitions page and when an edited one is saved:
+
+| Key | Allowed |
+|---|---|
+| any | only the keys above; an unknown key is an error |
+| `name` | up to 80 characters; `description` up to 1000 |
+| `os.family` | `linux` or `windows`; `os.distro` 2-32 lowercase letters, digits, `-` |
+| `guest` | `cloud-init` (Linux) or `cloudbase-init` (Windows, and Windows only); cloudbase-init works on `proxmox` only for now and always logs in as `Administrator` |
+| `features` | `[docker]` or nothing |
+| `template_prefix` | 3-64 lowercase letters, digits, `.`, `_`, `-`, starting with a letter or digit; unique across all definitions |
+| `platforms` | one or more of `vsphere`, `proxmox` |
+| `login_user` / `login_user_parameter` | a valid Linux user name, or the name of one of the parameters |
+| `network_interface` | a NIC name, optionally ending in `*` |
+| `build` | `cpus` 1-32, `memory_mb` 1024-65536, `disk_mb` 10240-1048576 |
+| `parameters` | at most 20, unique names of lowercase letters, digits and `_` (starting with a letter), not one of the variables in the table below. `type: text` (the default) needs an anchored `pattern` (`^…$`) that the `default` matches; `type: iso` has no default, and only it takes `match` |
+
 Parameters become `PKR_VAR_<name>`. Every value is checked against its anchored
 `pattern` before a build, so a parameter can't smuggle extra lines into a
 generated file. Still quote values when templating them (e.g. `jsonencode()`).
@@ -86,9 +109,9 @@ template uses; Packer ignores the rest.
 |---|---|---|
 | `vsphere_server`, `vsphere_user`, `vsphere_password` | string | vCenter connection (builds on a vCenter backend) |
 | `vsphere_insecure` | bool | skip TLS verification (the backend's setting) |
-| `vsphere_datacenter`, `vsphere_cluster`, `vsphere_datastore`, `vsphere_network`, `vsphere_folder` | string | placement |
+| `vsphere_datacenter`, `vsphere_cluster`, `vsphere_datastore`, `vsphere_network`, `vsphere_folder` | string | placement. `vsphere_datastore` is the one chosen for this build, which can be any datastore the backend allows, not only its default: use the variable, never a fixed name |
 | `proxmox_url`, `proxmox_token_id`, `proxmox_token_secret` | string | Proxmox VE API and token (builds on a Proxmox backend). With a pinned certificate the portal sets `SSL_CERT_FILE` to exactly that certificate, so leave `insecure_skip_tls_verify` false |
-| `proxmox_node`, `proxmox_storage`, `proxmox_iso_storage`, `proxmox_bridge`, `proxmox_pool` | string | placement (the backend's own node: templates are built there) |
+| `proxmox_node`, `proxmox_storage`, `proxmox_iso_storage`, `proxmox_bridge`, `proxmox_pool` | string | placement (the backend's own node: templates are built there). `proxmox_storage` is the storage chosen for this build, like `vsphere_datastore` |
 | `proxmox_vlan` | string | the backend's VLAN tag, `""` when untagged: give it to the network adapter as `vlan_tag`. A definition copied before this variable existed builds untagged until it declares and uses it |
 | `vm_name` | string | the new template's name (`<template_prefix>-YYYYMMDD-HHMM`) |
 | `template_prefix` | string | from the manifest |
@@ -127,9 +150,10 @@ template uses; Packer ignores the rest.
 - **Files are per definition.** A definition is copied as a whole for each build
   and when duplicated, so it can't reference files of another one; shared helpers
   (such as `files/grow-root.sh`) are copies.
-- **Windows** needs a guest driver that doesn't exist yet (sysprep or
-  cloudbase-init). The manifest schema and the driver interface
-  (`app/guests/__init__.py`) are ready for it.
+- **Windows** images use the `cloudbase-init` guest driver
+  (`app/guests/cloudbaseinit.py`), on Proxmox VE only for now; copy
+  `windows-server-2025` to start one. Remove the OpenSSH host keys at the end of
+  the build (its `scripts/cleanup.ps1` does), or every clone has the same ones.
 - Only the vSphere and Proxmox Packer plugins are pre-installed. A definition
   that needs another plugin will fail at `packer init`, because the image has no
   writable plugin directory.
