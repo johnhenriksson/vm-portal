@@ -70,7 +70,7 @@ code { font: .88em var(--mono); background: var(--bg-alt); border: 1px solid var
 .brand:hover { text-decoration: none; }
 .top nav { display: flex; align-items: center; gap: 1.5rem; font-size: .95rem; }
 .top nav a:not(.btn) { color: var(--text); }
-@media (max-width: 760px) { .top nav a:not(.btn) { display: none; } }
+@media (max-width: 760px) { .top nav a:not(.btn):not(.keep) { display: none; } }
 
 /* hero */
 .hero { padding: 4.5rem 0 3.5rem; background:
@@ -151,7 +151,7 @@ code { font: .88em var(--mono); background: var(--bg-alt); border: 1px solid var
 
 /* documentation pages, made from the repository's Markdown */
 .doc-grid { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 3rem; align-items: start; }
-.doc-side { position: sticky; top: 1.5rem; font-size: .92rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
+.doc-side { position: sticky; top: calc(64px + 1.5rem); font-size: .92rem; max-height: calc(100vh - 64px - 3rem); overflow-y: auto; }
 .doc-side-title { font-weight: 600; color: var(--navy); margin: 0 0 .4rem; }
 .doc-side ul { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 .doc-side li { margin: 0 0 .3rem; }
@@ -163,17 +163,27 @@ code { font: .88em var(--mono); background: var(--bg-alt); border: 1px solid var
   .doc-side { position: static; max-height: none; }
   .doc-toc { display: none; }
 }
+/* On narrow screens the contents sit at the top of the page, folded. */
+.doc-toc-small { display: none; }
+@media (max-width: 860px) {
+  .doc-toc-small { display: block; border: 1px solid var(--border); border-radius: var(--radius); padding: .6rem 1rem; margin: 0 0 1.5rem; font-size: .95rem; }
+  .doc-toc-small summary { cursor: pointer; font-weight: 600; color: var(--navy); }
+  .doc-toc-small ul { list-style: none; padding-left: 0; margin: .6rem 0 0; }
+  .doc-toc-small ul ul { padding-left: 1rem; margin: .3rem 0 0; }
+}
+.doc-toc ul ul { margin: .3rem 0 .2rem .9rem; font-size: .95em; }
 .doc { max-width: 52rem; }
 .doc h1 { margin-bottom: 1.5rem; }
 .doc h2 { margin-top: 2.75rem; padding-top: .5rem; border-top: 1px solid var(--border); }
 .doc h3 { margin-top: 2rem; }
-.doc h2, .doc h3 { scroll-margin-top: 1rem; }
-.doc .headerlink { margin-left: .4rem; color: var(--border); text-decoration: none; }
+.doc h2, .doc h3, .doc h4 { scroll-margin-top: calc(64px + 1rem); }
+.doc .headerlink { margin-left: .2rem; color: var(--border); text-decoration: none; }
 .doc h2:hover .headerlink, .doc h3:hover .headerlink, .doc .headerlink:focus-visible { color: var(--muted); }
 .doc ul, .doc ol { padding-left: 1.3rem; }
 .doc li { margin-bottom: .35rem; }
 .doc pre { background: var(--code-bg); color: var(--code-text); border-radius: var(--radius); padding: 1rem 1.2rem;
            overflow-x: auto; font: .86rem/1.6 var(--mono); }
+.doc :not(pre) > code { overflow-wrap: anywhere; }
 .doc pre code { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
 .doc table { display: block; overflow-x: auto; border-collapse: collapse; margin: 1rem 0 1.5rem; font-size: .93rem; }
 .doc th, .doc td { border: 1px solid var(--border); padding: .45rem .7rem; text-align: left; vertical-align: top; }

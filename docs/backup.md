@@ -23,7 +23,7 @@ unencrypted one.
 | Included | Not included, and why |
 |---|---|
 | Users with their password hashes and roles | The encryption key: stored secrets are re-encrypted with the target portal's own key on restore |
-| Settings stored in the portal | The session key and logged-out sessions: a restore logs everyone out |
+| Settings stored in the portal, and each image's settings (ISO, sizes, parameters) | The session key and logged-out sessions: a restore logs everyone out |
 | The backends, with the secrets stored in the portal (vCenter passwords, Proxmox API token secrets; inside the encryption) | Anything set in the environment (`.env`, `compose.yaml`), such as `VSPHERE_PASSWORD` or `PROXMOX_TOKEN_SECRET`: set it again on the new host |
 | Each VM's record, OpenTofu state and variables | The Packer build key: a new one is generated |
 | Custom image definitions (current version) | Their edit history, built-in images (they come with the portal), OpenTofu provider caches, saved plans |
@@ -32,6 +32,13 @@ unencrypted one.
 A backup is a `.vmpbak` file: a gzip-compressed tar archive with a
 `manifest.json` that lists every file with its SHA-256 checksum, encrypted
 with [age](https://age-encryption.org).
+
+**Versions:** a backup restores into the portal version that made it or a later
+one; an older portal refuses a backup whose format is newer than it knows. Some
+settings only exist in later versions, so also read the *Upgrading* notes in the
+[changelog](../CHANGELOG.md) of the version you go back to: for example, a backup
+from 0.3.0 or later restores into 0.2.0 only while no backend allows a second
+datastore or Automatic.
 
 ## Encryption: passphrase or public key
 
@@ -44,7 +51,9 @@ with [age](https://age-encryption.org).
   key can open the backup, and **the portal never has it**. So someone who
   takes over the portal or the backup folder still can't read your backups.
 
-Make a key pair on another machine, not on the portal's host:
+Make a key pair on another machine, not on the portal's host. The commands that
+write into `$PWD` through the container run as uid 1000, so the folder must be
+writable by it, and they never overwrite a file that's already there:
 
 ```sh
 age-keygen -o vm-portal-backup.key          # prints the public key
@@ -224,8 +233,8 @@ For each VM, the portal checks:
 - The name and static IP aren't already in use in this portal.
 - An existing VM is never pointed at a different id.
 
-Owners are matched by username; a VM whose owner doesn't exist here goes to the
-importing admin.
+Owners are matched by username; a VM whose owner doesn't exist here, or is
+disabled, goes to the importing admin.
 
 ## Security
 
@@ -284,7 +293,8 @@ age -d vm-portal-full-….vmpbak | tar -xz                             # passphr
 ```
 
 You get `manifest.json`, `db/*.json` (database rows, including
-`db/backends.json`), `secrets.json` (the backends' stored secrets, in plain
-text: handle with care), `vms/<name>/` (each VM's `terraform.tfstate`),
+`db/backends.json` and `db/image_settings.json`), `secrets.json` (the backends'
+stored secrets, in plain text: handle with care), `vms/<name>/` (each VM's
+`terraform.tfstate` and `terraform.tfvars.json`),
 `images/` and `jobs/`. With a VM's state and the module in `terraform/vm` (or
 `terraform/proxmox`), OpenTofu can manage that VM without the portal.

@@ -35,8 +35,9 @@
           cloud-init. vm-portal gives them one form instead, and each user sees only their own VMs.</p>
       </div>
       <ul class="checks">
-        <li>A VM in a few clicks: image and version, vCPUs, memory and disk, and the node when the
-          cluster has more than one.</li>
+        <li>A VM in a few clicks: image and version, vCPUs, memory and disk, the node when the
+          cluster has more than one, and the storage when the admin allows more than one, with its
+          free space (or Automatic: the one with the most room).</li>
         <li>DHCP, or a static address from the backend's IP pool, with a finder that skips addresses
           already in use.</li>
         <li>Their SSH keys, an optional console password and an optional <code>compose.yaml</code> that
@@ -105,9 +106,10 @@
       <ol class="plain-list numbered">
         <li><strong>Packer builds a template</strong> from the installer ISO, with the QEMU guest agent
           and cloud-init (NoCloud). The same image definitions build templates for vSphere.</li>
-        <li><strong>OpenTofu clones it</strong> with the size the user picked, to the node, storage and
-          bridge in the backend's settings, and passes the host CPU through.</li>
-        <li><strong>cloud-init sets it up</strong> from a small seed ISO (label CIDATA) that the portal
+        <li><strong>OpenTofu clones it</strong> with the size the user picked, to the node and bridge
+          in the backend's settings and the storage the user picked from those the admin allows,
+          after checking it has room. The host CPU is passed through.</li>
+        <li><strong>First boot sets it up</strong>: cloud-init (Cloudbase-Init on Windows) reads a small seed ISO (label CIDATA) that the portal
           uploads to the ISO storage, so no snippets and no SSH to the nodes are needed. Once the guest
           agent answers, the seed is replaced by one without keys, password hash or compose file.</li>
       </ol>
@@ -121,13 +123,17 @@
         <p>Proxmox VE support is new, so here is exactly what has run on real hardware.</p>
       </div>
       <ul class="plain-list">
-        <li><strong>Tested</strong> on a single node with Proxmox VE 9.2: template builds of all three
-          images, VMs with DHCP and static addresses, the console, power, resize, autostart, destroy and
+        <li><strong>Tested</strong> on a single node with Proxmox VE 9.2: template builds of the three
+          Linux images, VMs with DHCP and static addresses, the console, power, resize, autostart, destroy and
           backups.</li>
+        <li><strong>Several storages for VM disks</strong>, on LVM-thin and a shared storage: creating on
+          each, from a template on another, Automatic, refusals for lack of space, template builds on
+          another storage, and <em>Move disk</em> followed by a resize and a destroy.</li>
         <li><strong>Windows Server 2025</strong>: a template build and a working VM on a single node.
           Static IPs on Windows haven't been tried on real hardware yet.</li>
         <li><strong>Built in, not yet tried on real hardware:</strong> clusters with several nodes
-          (picking the node, following migrated VMs) and VLAN tags. They pass against a simulated API.</li>
+          (picking the node, following migrated VMs, storages local to one node) and VLAN tags. They
+          pass against a simulated API.</li>
         <li><strong>Proxmox VE 8</strong> is supported, with one difference in the role
           (<code>VM.Monitor</code> instead of the guest agent privileges); the tests so far ran on 9.2.</li>
       </ul>

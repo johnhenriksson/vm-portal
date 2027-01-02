@@ -53,7 +53,9 @@
         <p>Users have their own accounts in the portal, not in vCenter, and see only their own VMs.</p>
       </div>
       <ul class="checks">
-        <li>A VM in a few clicks: image and version, vCPUs, memory and disk.</li>
+        <li>A VM in a few clicks: image and version, vCPUs, memory and disk, and the datastore when
+          the admin allows more than one, with its free space (or Automatic: the one with the most
+          room).</li>
         <li>DHCP, or a static address from the backend's IP pool, with a finder that skips addresses in
           use.</li>
         <li>Their SSH keys, an optional console password and an optional <code>compose.yaml</code> that
@@ -123,11 +125,32 @@
         <li><strong>Packer builds a template</strong> from the installer ISO on your datastore. The same
           image definitions build templates for Proxmox VE.</li>
         <li><strong>OpenTofu clones it</strong> with the size the user picked, into the cluster,
-          datastore, network and folder in the backend's settings.</li>
+          network and folder in the backend's settings and the datastore the user picked from those
+          the admin allows, after checking it has room.</li>
         <li><strong>cloud-init sets it up</strong> on first boot from VMware guestinfo: hostname,
           network, SSH keys and the compose app. The VM then reports the result back through VMware
           Tools.</li>
       </ol>
+    </div>
+  </section>
+
+  <section class="section alt" aria-labelledby="status">
+    <div class="wrap two-col">
+      <div>
+        <h2 id="status">What's tested</h2>
+        <p>What has run against a real vCenter, and what so far only against a simulated one.</p>
+      </div>
+      <ul class="plain-list">
+        <li><strong>Tested</strong> on a vCenter with one host and four datastores: template builds of
+          the three Linux images, VMs with DHCP and static addresses, the console, power, resize,
+          autostart, first-boot results, destroy and backups.</li>
+        <li><strong>Several datastores</strong>: creating on each, from a template on another,
+          Automatic, refusals for lack of space, template builds on another datastore, and Storage
+          vMotion followed by a resize and a destroy.</li>
+        <li><strong>Not yet tried on real hardware:</strong> datastores that only some hosts of a
+          cluster can reach. They pass against a simulated API.</li>
+        <li><strong>Windows</strong> isn't supported on vSphere yet.</li>
+      </ul>
     </div>
   </section>
 
@@ -142,6 +165,11 @@
         <summary>Do users need vCenter accounts?</summary>
         <p>No. vm-portal has its own users: admins, and users who see and manage only their own VMs.
           Only the portal's service account logs in to vCenter.</p>
+      </details>
+      <details class="faq">
+        <summary>Does it work with datastore clusters (Storage DRS)?</summary>
+        <p>Not yet. Allow the datastores in the cluster one by one instead: users then pick one, or
+          Automatic puts the VM on the one with the most free space.</p>
       </details>
       <details class="faq">
         <summary>Does autostart work on an HA cluster?</summary>

@@ -91,7 +91,7 @@
   <section id="demo" class="section alt" aria-labelledby="demo-title">
     <div class="wrap">
       <h2 id="demo-title">See it in action</h2>
-      <p class="section-lead">A one-minute tour: pick a backend, see the Windows Server option, create a VM and watch it build, then power,
+      <p class="section-lead">A short tour: pick a backend, see the Windows Server option, create a VM and watch it build, then power,
         resize and autostart, templates and backups. Recorded from the real portal with made-up data.</p>
       <video class="demo-video" controls preload="none" playsinline width="1920" height="1080"
              poster="img/vm-portal-wide.jpg">
@@ -160,7 +160,7 @@
             network on vSphere; node, storage and bridge on Proxmox VE. Where the admin allows more than
             one datastore, you pick it, with its free space shown. Each VM keeps its own state, so
             later changes and the final destroy are exact.</span></li>
-        <li><span class="step">3</span><strong>cloud-init sets it up</strong>
+        <li><span class="step">3</span><strong>First boot sets it up</strong>
           <span>on first boot: hostname, network, SSH keys and your Compose app (on Windows: the
             Administrator password and SSH keys). The data arrives as
             VMware guestinfo or on a small seed ISO on Proxmox VE, and its secrets are removed once
@@ -274,10 +274,16 @@ docker compose logs portal | grep "setup token"</code></pre>
           <li><strong>Windows Server 2025</strong>: Proxmox VE only, tested on a single node. You bring the
             ISOs and the licences; see <a href="docs/windows/">Windows Server</a>.</li>
         </ul>
+        <h3>vSphere</h3>
+        <ul class="plain-list">
+          <li>Tested on a vCenter with one host and several datastores. Datastores that only some hosts
+            of a cluster can reach have only run against a simulated API so far.</li>
+        </ul>
         <h3>Proxmox VE</h3>
         <ul class="plain-list">
-          <li>Tested on a single node running Proxmox VE 9.2. Clusters with several nodes and VLAN tags
-            are built in but have only run against a simulated API so far.</li>
+          <li>Tested on a single node running Proxmox VE 9.2, with several storages for VM disks.
+            Clusters with several nodes and VLAN tags are built in but have only run against a
+            simulated API so far.</li>
         </ul>
       </div>
     </div>

@@ -52,7 +52,7 @@ jobs:
           test -s site/img/vm-portal-wide.jpg
       - name: Build the site
         # Home page and assets, the content pages in site/pages/, the docs from the repository's
-        # Markdown, and the sitemap (site/build.py). Python-Markdown is pinned by hash.
+        # Markdown, and the sitemap (site/build.py). markdown-it-py is pinned by hash.
         run: |
           .venv/bin/pip install -q --require-hashes -r site/requirements.txt
           .venv/bin/python site/build.py _site
